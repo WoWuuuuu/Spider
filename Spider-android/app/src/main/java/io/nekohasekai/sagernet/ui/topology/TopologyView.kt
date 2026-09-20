@@ -16,6 +16,7 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import io.nekohasekai.sagernet.R
+import kotlin.math.roundToInt
 
 /**
  * 触摸命中的目标。
@@ -201,6 +202,8 @@ class TopologyView @JvmOverloads constructor(
     private val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private val rect = RectF()
     private val path = Path()
+    private var edgeDashEffect = DashPathEffect(floatArrayOf(4f, 4f), 0f)
+    private val capsuleDashEffect = DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
 
     /** 单击卡片。null 表示这一层不关心（阶段 4 之前就是这样）。 */
     var onCardClick: ((TopologyHit) -> Unit)? = null
@@ -423,6 +426,7 @@ class TopologyView @JvmOverloads constructor(
            所以整张图的单位就是 (w/366, h/820) —— 卡宽上限 62、卡高 46、抖动 20、振幅 64
            这些原型常数全部乘它。以前每个区域各写一份等价表达式，改区域常数时会静默失配。 */
         unit = TopologyLayout.Unit(w / 366f, h / 820f)
+        edgeDashEffect = DashPathEffect(floatArrayOf(4f * unit.x, 4f * unit.x), 0f)
 
         /* ① 入站 chip：散点云。矮 22、gap 8、每行 3~5 张（原型同款参数）。
            宽度按「放大后的最大宽度」入算（× 1.15 = 景深上限），这样即使最靠下、
@@ -452,27 +456,19 @@ class TopologyView @JvmOverloads constructor(
             )
         }
 
-        /* ② 规则：弧形。顺序 = 内核匹配优先级，绝不重排；胶囊按定宽占位。 */
+        /* ② 规则：弧形。单行轻量化（去出站副标题），并按命中数动态加宽 */
         if (snap.rules.isNotEmpty() || snap.ruleOverflow > 0) {
-            val cardH = 46f * unit.y
-            /* 「装得下最长标题」需要多宽 —— 传给 placeArc 当均分的**上限**。
-               ⚠ 字号必须用 drawCard 里那套**完全相同**的算法算出来（含 10.5dp 下限），
-               否则量出来的宽度是假的：下限在小屏/低密度下会把实际字号顶到远大于
-               `cardH * 0.30`，按后者量就会低估一半。
-               drawCard 的内边距是 box.w 的 10%（两侧共 20%），
-               即可用文字宽 = 0.8 × box.w → 反解 box.w = 文字宽 / 0.8。 */
-            val titleSize = (cardH * 0.30f).coerceIn(10.5f * density, 16f * density)
+            val cardH = 30f * unit.y
+            val titleSize = (cardH * 0.40f).coerceIn(11f * density, 15f * density)
             textPaint.typeface = Typeface.DEFAULT_BOLD
             textPaint.textSize = titleSize
             val titleNeed = snap.rules.maxOfOrNull { textPaint.measureText(it.title) } ?: 0f
-            /* +2dp 是浮点/字距的安全余量：贴着 0.8×w 算出来的宽度，
-               真到 ellipsize 那一步会因为零点几像素的差而切掉最后一个字母。 */
-            val flexMinW = titleNeed / 0.8f + 2f * density
+            val baseMinW = (titleNeed / 0.8f + 2f * density).coerceAtLeast(42f * unit.x)
 
             val items = ArrayList<TopologyLayout.Item>(snap.rules.size + 1)
-            snap.rules.forEach { items.add(TopologyLayout.Item(it.id, 0f, flexMinW)) }
+            snap.rules.forEach { items.add(TopologyLayout.Item(it.id, 0f, baseMinW * it.sizeScale)) }
             if (snap.ruleOverflow > 0) {
-                items.add(TopologyLayout.Item(ID_RULE_MORE, 46f * unit.x))
+                items.add(TopologyLayout.Item(ID_RULE_MORE, 40f * unit.x))
             }
             TopologyLayout.placeArc(
                 items, x0, x1,
@@ -481,18 +477,23 @@ class TopologyView @JvmOverloads constructor(
             )
         }
 
-        /* ③ 出站：散点云。 */
+        /* ③ 出站：散点云。全员展示，不折叠到 +N 更多，尺寸按命中数动态缩放 */
         if (snap.outbounds.isNotEmpty() || snap.outboundOverflow > 0) {
-            val cardW = 72f * unit.x
+            val baseCardW = 70f * unit.x
+            val baseCardH = 44f * unit.y
             val items = ArrayList<TopologyLayout.Item>(snap.outbounds.size + 1)
-            snap.outbounds.forEach { items.add(TopologyLayout.Item(it.id, cardW)) }
+            snap.outbounds.forEach { card ->
+                val cw = (baseCardW * card.sizeScale).roundToInt().toFloat()
+                val ch = (baseCardH * card.sizeScale).roundToInt().toFloat()
+                items.add(TopologyLayout.Item(card.id, cw, h = ch))
+            }
             if (snap.outboundOverflow > 0) {
-                items.add(TopologyLayout.Item(ID_OUT_MORE, cardW))
+                items.add(TopologyLayout.Item(ID_OUT_MORE, baseCardW, h = baseCardH))
             }
             TopologyLayout.placeScattered(
                 items, x0, x1,
                 TopologyRegions.OUT_Y0 * h, TopologyRegions.OUT_Y1 * h,
-                46f * unit.y, gap = 8f * unit.y, capLo = 1, capHi = 3,
+                baseCardH, gap = 8f * unit.y, capLo = 2, capHi = 4,
                 seed = 20260914L, layer = 3, unit = unit, out = boxes,
             )
         }
@@ -672,7 +673,6 @@ class TopologyView @JvmOverloads constructor(
     private fun drawEdges(canvas: Canvas) {
         if (curves.isEmpty()) return
         val dotR = 2f * unit.x
-        val dash = DashPathEffect(floatArrayOf(4f * unit.x, 4f * unit.x), 0f)
 
         curves.forEach { c ->
             val inbound = c.stage == TopologyEdgeStage.INBOUND
@@ -693,7 +693,7 @@ class TopologyView @JvmOverloads constructor(
                 inbound -> 107
                 else -> 217
             }
-            linePaint.pathEffect = if (c.dashed) dash else null
+            linePaint.pathEffect = if (c.dashed) edgeDashEffect else null
 
             path.reset()
             path.moveTo(c.x1, c.y1)
@@ -895,7 +895,19 @@ class TopologyView @JvmOverloads constructor(
         textPaint.typeface = Typeface.DEFAULT_BOLD
         textPaint.color = palette.textPrimary
         textPaint.textSize = titleSize
-        canvas.drawText(titleText, l + pad, top - titleFm.ascent, textPaint)
+
+        val titleW = textPaint.measureText(titleText)
+        val titleX = if (!hasSub) {
+            (box.cx - titleW / 2f).coerceAtLeast(l + pad)
+        } else {
+            l + pad
+        }
+        val titleBaseline = if (!hasSub) {
+            box.cy - (titleFm.ascent + titleFm.descent) / 2f
+        } else {
+            top - titleFm.ascent
+        }
+        canvas.drawText(titleText, titleX, titleBaseline, textPaint)
         top += titleH + lineGap
 
         if (hasSub) {
@@ -913,7 +925,7 @@ class TopologyView @JvmOverloads constructor(
         val t = box.cy - box.h / 2f
 
         strokePaint.color = palette.textMuted
-        strokePaint.pathEffect = DashPathEffect(floatArrayOf(4f * density, 3f * density), 0f)
+        strokePaint.pathEffect = capsuleDashEffect
         rect.set(l, t, l + box.w, t + box.h)
         canvas.drawRoundRect(rect, box.h / 2f, box.h / 2f, strokePaint)
         strokePaint.pathEffect = null

@@ -14,6 +14,7 @@ import io.nekohasekai.sagernet.aidl.ISagerNetService
 import io.nekohasekai.sagernet.aidl.ISagerNetServiceCallback
 import io.nekohasekai.sagernet.bg.proto.ProxyInstance
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.ProxyEntity
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.ktx.*
 import io.nekohasekai.sagernet.plugin.PluginManager
@@ -226,6 +227,7 @@ class BaseService {
 
         fun canReloadSelector(): Boolean {
             if ((data.proxy?.config?.selectorGroupId ?: -1L) < 0) return false
+            if (DataStore.selectedProxy == DataStore.ID_AUTO_BEST) return false
             val ent = SagerDatabase.proxyDao.getById(DataStore.selectedProxy) ?: return false
             val tmpBox = ProxyInstance(ent)
             tmpBox.buildConfigTmp()
@@ -297,10 +299,25 @@ class BaseService {
         var upstreamInterfaceName: String?
 
         suspend fun preInit() {
-            DefaultNetworkListener.start(this) {
-                SagerNet.connectivity.getLinkProperties(it)?.also { link ->
-                    SagerNet.underlyingNetwork = it
-                    DataStore.vpnService?.updateUnderlyingNetwork()
+            DefaultNetworkListener.start(this) { network ->
+                // 网络无论是切换、新增还是丢失，都必须刷新绑定的底层网络。
+                // 旧实现只在拿到"有效网络"时才更新，关掉 WiFi 后 underlyingNetwork 会一直停留在
+                // 已经失效的旧网络上：本地 DNS（android_res_nsend）会绑定到这个不存在的网络导致
+                // 解析全部失败，表现为切到流量后无法代理，重启应用或重新打开 WiFi 才恢复。
+                SagerNet.underlyingNetwork = network
+                DataStore.vpnService?.updateUnderlyingNetwork()
+                if (network == null) {
+                    // 网络丢失：不再指定底层网络，交给系统按当前默认网络走
+                    if (upstreamInterfaceName != null) {
+                        Logs.d("Network lost: $upstreamInterfaceName -> none, underlying network cleared")
+                        upstreamInterfaceName = null
+                        if (DataStore.networkChangeResetConnections) {
+                            Libcore.resetAllConnections(true)
+                        }
+                    }
+                    return@start
+                }
+                SagerNet.connectivity.getLinkProperties(network)?.also { link ->
                     if (DataStore.acquireWakeLock && !SagerNet.power.isPowerSaveMode) {
                         acquireWakeLock()
                     }
@@ -309,8 +326,8 @@ class BaseService {
                     if (oldName != link.interfaceName) {
                         upstreamInterfaceName = link.interfaceName
                     }
-                    if (oldName != null && upstreamInterfaceName != null && oldName != upstreamInterfaceName) {
-                        Logs.d("Network changed: $oldName -> $upstreamInterfaceName")
+                    if (oldName != null && oldName != link.interfaceName) {
+                        Logs.d("Network changed: $oldName -> ${link.interfaceName}")
                         if (DataStore.networkChangeResetConnections) {
                             Libcore.resetAllConnections(true)
                         }
@@ -341,8 +358,16 @@ class BaseService {
 
             val data = data
             if (data.state != State.Stopped) return Service.START_NOT_STICKY
-            val profile = SagerDatabase.proxyDao.getById(DataStore.selectedProxy)
             this as Context
+            val selected = DataStore.selectedProxy
+            val profile: ProxyEntity? = if (selected == DataStore.ID_AUTO_BEST) {
+                val groupId = DataStore.currentGroupId()
+                val groupNodes = SagerDatabase.proxyDao.getByGroup(groupId)
+                val base = groupNodes.filter { it.ping > 0 }.minByOrNull { it.ping } ?: groupNodes.firstOrNull()
+                base?.copy(id = DataStore.ID_AUTO_BEST)
+            } else {
+                SagerDatabase.proxyDao.getById(selected)
+            }
             if (profile == null) { // gracefully shutdown: https://stackoverflow.com/q/47337857/2245107
                 data.notification = createNotification("")
                 stopRunner(false, getString(R.string.profile_empty))

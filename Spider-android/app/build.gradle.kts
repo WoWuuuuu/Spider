@@ -13,11 +13,12 @@ android {
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
     }
-    /* 调试包用**独立的 applicationId**，保证它永远不会覆盖手机上正在用的那个 Spider。
-       buildSrc 里 debug 的默认后缀是 "debug"（→ moe.nb4a.debug）；这里改成 ".newui"
-       （→ moe.nb4a.newui），因为 moe.nb4a.debug 很可能就是开发者手机上那个在用的包。
-       清单里所有 authorities / permission 都写成 ${applicationId}，所以换后缀是安全的。
-       带前导点表示「替换整个后缀」而不是「追加」。 */
+    /* 调试包的 applicationId 后缀由 buildSrc（Helpers.kt 的 setupCommon）给出：
+       debug 变体加后缀 "debug" → moe.nb4a.debug，与日常在用的 moe.nb4a **互不覆盖**，
+       所以调试包可以随时覆盖安装，不会动到日常那个。
+       桌面上的**名字**区分见 src/debug/AndroidManifest.xml（那里把 label 改成 "Spider New"），
+       因为应用名来自 @string/app_name，光靠包名在桌面上分不出来。
+       清单里所有 authorities / permission 都写成 ${applicationId}，换后缀是安全的。 */
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("debug")

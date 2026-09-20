@@ -393,6 +393,13 @@ class TopologyFragment : ToolbarFragment(R.layout.layout_topology) {
     /** 打开节点选择器。长按 ② 用的也是同一个 Activity，只是返回值去处不同。 */
     private fun openNodePicker() {
         val current = DataStore.selectedProxy
+        if (current == DataStore.ID_AUTO_BEST) {
+            val intent = Intent(requireContext(), ProfileSelectActivity::class.java).apply {
+                putExtra(ProfileSelectActivity.EXTRA_SELECTED_ID, DataStore.ID_AUTO_BEST)
+            }
+            pickMainNode.launch(intent)
+            return
+        }
         if (current <= 0L) {
             pickMainNode.launch(Intent(requireContext(), ProfileSelectActivity::class.java))
             return
@@ -881,7 +888,7 @@ class TopologyFragment : ToolbarFragment(R.layout.layout_topology) {
     private fun saveCurrentGroupState(groupId: Long) {
         if (groupId <= 0L) return
         val currentProxy = DataStore.selectedProxy
-        if (currentProxy > 0L) {
+        if (currentProxy > 0L || currentProxy == DataStore.ID_AUTO_BEST) {
             DataStore.setGroupSelectedProxy(groupId, currentProxy)
         }
         val rules = SagerDatabase.rulesDao.allRules()
@@ -898,7 +905,7 @@ class TopologyFragment : ToolbarFragment(R.layout.layout_topology) {
         lifecycleScope.launch(Dispatchers.Default) {
             val remembered = DataStore.getGroupSelectedProxy(groupId)
             val rememberedEntity = if (remembered > 0L) SagerDatabase.proxyDao.getById(remembered) else null
-            val activeId = if (rememberedEntity != null && rememberedEntity.groupId == groupId) {
+            val activeId = if (remembered == DataStore.ID_AUTO_BEST || (rememberedEntity != null && rememberedEntity.groupId == groupId)) {
                 remembered
             } else {
                 val groupNodes = SagerDatabase.proxyDao.getByGroup(groupId)

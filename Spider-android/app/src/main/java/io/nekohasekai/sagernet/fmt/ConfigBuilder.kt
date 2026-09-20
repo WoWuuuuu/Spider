@@ -23,9 +23,9 @@ import io.nekohasekai.sagernet.fmt.v2ray.StandardV2RayBean
 import io.nekohasekai.sagernet.fmt.v2ray.buildSingBoxOutboundStandardV2RayBean
 import io.nekohasekai.sagernet.fmt.wireguard.WireGuardBean
 import io.nekohasekai.sagernet.fmt.wireguard.buildSingBoxOutboundWireguardBean
+import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.isIpAddress
 import io.nekohasekai.sagernet.ktx.mkPort
-import io.nekohasekai.sagernet.utils.PackageCache
 import moe.matsuri.nb4a.*
 import moe.matsuri.nb4a.SingBoxOptions.*
 import moe.matsuri.nb4a.plugin.Plugins
@@ -128,6 +128,7 @@ fun buildConfig(
         if (forTest) mapOf() else SagerDatabase.proxyDao.getEntities(extraRules.mapNotNull { rule ->
             rule.outbound.takeIf { it > 0 && it != proxy.id }
         }.toHashSet().toList()).associateBy { it.id }
+    val isAutoBest = !forTest && proxy.id == DataStore.ID_AUTO_BEST && !forExport
     val buildSelector = !forTest && group?.isSelector == true && !forExport
     val userDNSRuleList = mutableListOf<DNSRule_DefaultOptions>()
     val domainListDNSDirectForce = mutableListOf<String>()
@@ -460,8 +461,26 @@ fun buildConfig(
         }
 
         // build outbounds
-        if (buildSelector) {
-            val list = group.id.let { SagerDatabase.proxyDao.getByGroup(it) }
+        if (isAutoBest) {
+            val list = group?.id?.let { SagerDatabase.proxyDao.getByGroup(it) }.orEmpty()
+            list.forEach {
+                tagMap[it.id] = buildChain(it.id, it)
+            }
+            if (tagMap.isNotEmpty()) {
+                val intervalMinutes = DataStore.autoSelectInterval.toIntOrNull()?.coerceAtLeast(1) ?: 10
+                outbounds.add(0, Outbound_URLTestOptions().apply {
+                    type = "urltest"
+                    tag = TAG_PROXY
+                    outbounds = tagMap.values.toList()
+                    tolerance = 50
+                    url = DataStore.connectionTestURL
+                    _hack_config_map["interval"] = "${intervalMinutes}m"
+                })
+            } else {
+                buildChain(0, proxy)
+            }
+        } else if (buildSelector) {
+            val list = group?.id?.let { SagerDatabase.proxyDao.getByGroup(it) }.orEmpty()
             list.forEach {
                 tagMap[it.id] = buildChain(it.id, it)
             }
@@ -481,26 +500,17 @@ fun buildConfig(
 
         // apply user rules
         for (rule in extraRules) {
+            /* 「按应用」条件已下线（路由页不再提供该字段）。
+               旧规则里如果还留着 packages，整条跳过，而不是把这个条件丢掉 ——
+               丢掉条件会把「只有这个 App 走」悄悄放大成「所有流量都走」，
+               那是危险的行为变更，宁可让旧规则失效。 */
             if (rule.packages.isNotEmpty()) {
-                PackageCache.awaitLoadSync()
+                Logs.w("route rule \"${rule.displayName()}\" skipped: per-app condition is no longer supported")
+                continue
             }
-            val uidList = rule.packages.map {
-                if (!isVPN) {
-                    Toast.makeText(
-                        SagerNet.application,
-                        SagerNet.application.getString(R.string.route_need_vpn, rule.displayName()),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-                PackageCache[it]?.takeIf { uid -> uid >= 1000 }
-            }.toHashSet().filterNotNull()
             val ruleSets = mutableListOf<RuleSet>()
 
             val ruleObj = Rule_DefaultOptions().apply {
-                if (uidList.isNotEmpty()) {
-                    PackageCache.awaitLoadSync()
-                    user_id = uidList
-                }
                 var domainList: List<String>? = null
                 if (rule.domains.isNotBlank()) {
                     domainList = rule.domains.listByLineOrComma()
@@ -546,7 +556,6 @@ fun buildConfig(
 
                 fun makeDnsRuleObj(): DNSRule_DefaultOptions {
                     return DNSRule_DefaultOptions().apply {
-                        if (uidList.isNotEmpty()) user_id = uidList
                         domainList?.let { makeSingBoxRule(it) }
                     }
                 }
@@ -556,7 +565,7 @@ fun buildConfig(
                         userDNSRuleList += makeDnsRuleObj().apply { server = "dns-direct" }
                     }
 
-                    0L -> {
+                    0L, DataStore.ID_AUTO_BEST -> {
                         if (useFakeDns) userDNSRuleList += makeDnsRuleObj().apply {
                             server = "dns-fake"
                             inbound = listOf("tun-in")
@@ -575,7 +584,7 @@ fun buildConfig(
                 }
 
                 outbound = when (val outId = rule.outbound) {
-                    0L -> TAG_PROXY
+                    0L, DataStore.ID_AUTO_BEST -> TAG_PROXY
                     -1L -> TAG_BYPASS
                     -2L -> TAG_BLOCK
                     else -> if (outId == proxy.id) TAG_PROXY else tagMap[outId] ?: ""
@@ -748,7 +757,7 @@ fun buildConfig(
             proxy.id,
             trafficMap,
             tagMap,
-            if (buildSelector) group.id else -1L
+            if (buildSelector || isAutoBest) (group?.id ?: -1L) else -1L
         )
     }
 

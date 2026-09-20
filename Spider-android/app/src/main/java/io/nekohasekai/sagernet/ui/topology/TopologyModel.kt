@@ -38,6 +38,8 @@ data class TopologyCard(
     val title: String,
     val subtitle: String,
     val kind: TopologyKind,
+    val hitCount: Int = 0,
+    val sizeScale: Float = 1.0f,
 )
 
 /**
@@ -324,39 +326,87 @@ object TopologyRepository {
             val card = outboundCard(rule.outbound, nodeById, mainId, allNodeIds) ?: return@forEach
             outCards.putIfAbsent(card.id, card)
         }
-        val allOut = outCards.values.toList()
-        val outCap = if (expandOutbounds) OUT_MAX_EXPANDED else OUT_MAX
-        val outOver = (allOut.size - outCap).coerceAtLeast(0)
-        /* 溢出时最后一张位置留给「+N 更多」胶囊，所以只显示 outCap - 1 张 */
-        val shownOut = if (outOver > 0) allOut.take(outCap - 1) else allOut
+        /* 统计当前活跃连接中各个规则与出站的命中次数 */
+        val connections = (clash as? ClashResult.Ok)?.snapshot?.connections ?: emptyList()
+        val ruleHitCounts = HashMap<String, Int>()
+        val outHitCounts = HashMap<String, Int>()
+
+        val uidOf = uidLookup()
+        val signatureToRule = LinkedHashMap<String, RuleEntity>()
+        enabled.forEach { rule ->
+            val signature = RuleSignature.render(rule.toSpec(), uidOf) ?: return@forEach
+            signatureToRule.putIfAbsent(RuleSignature.normalize(signature), rule)
+        }
+        val corePayloads = (clash as? ClashResult.Ok)?.rules?.mapTo(HashSet()) { RuleSignature.normalize(it.payload) }
+
+        connections.forEach { conn ->
+            val conditions = RuleSignature.conditionsOf(conn.rule)
+            val rule = matchRule(conditions, signatureToRule, corePayloads)
+            val rId = if (rule != null) "ru-${rule.id}" else ID_DEFAULT_RULE
+            ruleHitCounts[rId] = (ruleHitCounts[rId] ?: 0) + 1
+
+            val chain = conn.chains.lastOrNull().orEmpty()
+            val targetOutId = when {
+                rule?.outbound == OUTBOUND_BYPASS || chain.equals("direct", true) -> "ou-bypass"
+                rule?.outbound == OUTBOUND_BLOCK || chain.equals("block", true) || chain.equals("reject", true) -> "ou-block"
+                rule?.outbound != null && rule.outbound > 0L -> "ou-${rule.outbound}"
+                else -> mainCard?.id ?: "ou-$mainId"
+            }
+            outHitCounts[targetOutId] = (outHitCounts[targetOutId] ?: 0) + 1
+        }
+
+        val maxRuleHits = ruleHitCounts.values.maxOrNull() ?: 0
+        val maxOutHits = outHitCounts.values.maxOrNull() ?: 0
+
+        fun calcScale(hits: Int, maxHits: Int): Float {
+            if (maxHits <= 0) return 1.0f
+            if (hits <= 0) return 0.88f
+            val ratio = (hits.toFloat() / maxHits).coerceIn(0f, 1f)
+            return 0.95f + ratio * 0.22f
+        }
+
+        val allOut = outCards.values.map { card ->
+            val hits = outHitCounts[card.id] ?: 0
+            card.copy(hitCount = hits, sizeScale = calcScale(hits, maxOutHits))
+        }
+        /* 第三层全员展示，不折叠到 +N 更多 */
+        val shownOut = allOut
+        val outOver = 0
         val shownOutIds = shownOut.mapTo(HashSet()) { it.id }
 
-        /* ② 规则：常驻「默认分流」卡片作为最终兜底，并展现启用的自定义规则 */
+        /* ② 规则：去出站副标题（单行轻量化），并按命中数赋予动态尺寸 */
+        val defHits = ruleHitCounts[ID_DEFAULT_RULE] ?: 0
         val defaultRuleCard = TopologyCard(
             id = ID_DEFAULT_RULE,
             layer = 2,
             title = app.getString(R.string.topology_default_route),
-            subtitle = app.getString(R.string.topology_default_route_sub),
+            subtitle = "",
             kind = TopologyKind.PROXY,
+            hitCount = defHits,
+            sizeScale = calcScale(defHits, maxRuleHits),
         )
 
         val ruleCap = if (expandRules) RULE_MAX_EXPANDED else RULE_MAX
         val customRuleCards = enabled.take((ruleCap - 1).coerceAtLeast(0)).map { rule ->
+            val cardId = "ru-${rule.id}"
+            val hits = ruleHitCounts[cardId] ?: 0
             TopologyCard(
-                id = "ru-${rule.id}",
+                id = cardId,
                 layer = 2,
                 title = rule.displayName(),
-                subtitle = rule.displayOutbound(),
+                subtitle = "",
                 kind = when (rule.outbound) {
                     OUTBOUND_BYPASS -> TopologyKind.DIRECT
                     OUTBOUND_BLOCK -> TopologyKind.BLOCK
-                    OUTBOUND_PROXY -> TopologyKind.PROXY
+                    OUTBOUND_PROXY, DataStore.ID_AUTO_BEST -> TopologyKind.PROXY
                     else -> if (rule.outbound in allNodeIds) {
                         TopologyKind.PROXY
                     } else {
                         TopologyKind.MISSING
                     }
                 },
+                hitCount = hits,
+                sizeScale = calcScale(hits, maxRuleHits),
             )
         }
         val ruleCards = customRuleCards + defaultRuleCard
@@ -547,9 +597,13 @@ object TopologyRepository {
             val proxyLabel = when {
                 ruleOutbound == OUTBOUND_BYPASS || acc.chainTag.equals("direct", ignoreCase = true) -> "直连"
                 ruleOutbound == OUTBOUND_BLOCK || acc.chainTag.equals("block", ignoreCase = true) || acc.chainTag.equals("reject", ignoreCase = true) -> "拦截"
-                ruleOutbound == OUTBOUND_PROXY || ruleOutbound == 0L -> {
-                    val node = nodeById[mainId]
-                    TopologyModelHelper.extractRegion(node?.displayName() ?: acc.chainTag)
+                ruleOutbound == OUTBOUND_PROXY || ruleOutbound == DataStore.ID_AUTO_BEST || ruleOutbound == 0L -> {
+                    if (mainId == DataStore.ID_AUTO_BEST) {
+                        "优选"
+                    } else {
+                        val node = nodeById[mainId]
+                        TopologyModelHelper.extractRegion(node?.displayName() ?: acc.chainTag)
+                    }
                 }
                 ruleOutbound != null && ruleOutbound > 0L -> {
                     val node = nodeById[ruleOutbound]
@@ -664,22 +718,29 @@ object TopologyRepository {
         /* 走主代理 —— 不是 null。新建规则的 outbound 默认就是 0，
            如果这里丢掉，③ 层会整层空掉（用户装了 App 什么都没配时的默认观感）。
            能解析出当前节点就显示节点名，解析不出就退化成「走代理」文案。 */
-        if (outbound == OUTBOUND_PROXY || (mainId != 0L && outbound == mainId)) {
-            val main = nodeById[mainId]
-            /* 一个节点都没选时（mainId == 0），这张卡是**新主页唯一的选节点入口**
-               （③ 层是路由图、不是节点列表，见 `TopologyFragment.pickMainNode`）。
-               标题直接写成动作 —— 否则它叫「走代理」，用户看不出它能点。 */
-            val title = main?.safeDisplayName()
-                ?: if (mainId == 0L) {
-                    app.getString(R.string.topology_pick_node)
-                } else {
-                    app.getString(R.string.route_proxy)
-                }
+        if (outbound == OUTBOUND_PROXY || outbound == DataStore.ID_AUTO_BEST || (mainId != 0L && outbound == mainId)) {
+            val main = if (mainId == DataStore.ID_AUTO_BEST) null else nodeById[mainId]
+            val title = if (mainId == DataStore.ID_AUTO_BEST) {
+                "⚡ 自动优选"
+            } else {
+                main?.safeDisplayName()
+                    ?: if (mainId == 0L) {
+                        app.getString(R.string.topology_pick_node)
+                    } else {
+                        app.getString(R.string.route_proxy)
+                    }
+            }
+            val subtitle = if (mainId == DataStore.ID_AUTO_BEST) {
+                val best = nodeById.values.filter { it.ping > 0 }.minByOrNull { it.ping }
+                if (best != null) "${best.safeDisplayName()} · ${best.ping}ms" else "最佳延迟"
+            } else {
+                main?.delayText().orEmpty()
+            }
             return TopologyCard(
                 id = ID_MAIN,
                 layer = 3,
                 title = title,
-                subtitle = main?.delayText().orEmpty(),
+                subtitle = subtitle,
                 kind = TopologyKind.PROXY,
             )
         }

@@ -31,11 +31,8 @@ import io.nekohasekai.sagernet.database.RuleEntity
 import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.database.preference.OnPreferenceDataStoreChangeListener
 import io.nekohasekai.sagernet.ktx.Logs
-import io.nekohasekai.sagernet.ktx.app
 import io.nekohasekai.sagernet.ktx.onMainDispatcher
 import io.nekohasekai.sagernet.ktx.runOnDefaultDispatcher
-import io.nekohasekai.sagernet.utils.PackageCache
-import io.nekohasekai.sagernet.widget.AppListPreference
 import io.nekohasekai.sagernet.widget.ListListener
 import io.nekohasekai.sagernet.widget.OutboundPreference
 import kotlinx.parcelize.Parcelize
@@ -46,15 +43,6 @@ class RouteSettingsActivity(
     @LayoutRes resId: Int = R.layout.layout_settings_activity,
 ) : ThemedActivity(resId),
     OnPreferenceDataStoreChangeListener {
-
-    fun init(packageName: String?) {
-        RuleEntity().apply {
-            if (!packageName.isNullOrBlank()) {
-                packages = setOf(packageName)
-                name = app.getString(R.string.route_for, PackageCache.loadLabel(packageName))
-            }
-        }.init()
-    }
 
     fun RuleEntity.init() {
         DataStore.routeName = name
@@ -73,7 +61,6 @@ class RouteSettingsActivity(
             -2L -> 2
             else -> 3
         }
-        DataStore.routePackages = packages.joinToString("\n")
         DataStore.routeDisplayOnHome = DataStore.isRuleShownOnHome(id)
     }
 
@@ -93,7 +80,8 @@ class RouteSettingsActivity(
             2 -> -2L
             else -> DataStore.routeOutboundRule
         }
-        packages = DataStore.routePackages.split("\n").filter { it.isNotBlank() }.toSet()
+        /* 「按应用」条件已下线，这里不再写回 packages。
+           旧规则里残留的 packages 由 ConfigBuilder 整条跳过（不会误伤成全局规则）。 */
 
         if (DataStore.editingId == 0L) {
             enabled = true
@@ -139,18 +127,10 @@ class RouteSettingsActivity(
         }
     }
 
-    val selectAppList = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { (_, _) ->
-        apps.postUpdate()
-    }
-
     lateinit var outbound: OutboundPreference
-    lateinit var apps: AppListPreference
 
     fun PreferenceFragmentCompat.viewCreated(view: View, savedInstanceState: Bundle?) {
         outbound = findPreference(Key.ROUTE_OUTBOUND)!!
-        apps = findPreference(Key.ROUTE_PACKAGES)!!
 
         outbound.setOnPreferenceChangeListener { _, newValue ->
             if (newValue.toString() == "3") {
@@ -163,15 +143,6 @@ class RouteSettingsActivity(
             } else {
                 true
             }
-        }
-
-        apps.setOnPreferenceClickListener {
-            selectAppList.launch(
-                Intent(
-                    this@RouteSettingsActivity, AppListActivity::class.java
-                )
-            )
-            true
         }
     }
 
@@ -211,7 +182,6 @@ class RouteSettingsActivity(
 
     companion object {
         const val EXTRA_ROUTE_ID = "id"
-        const val EXTRA_PACKAGE_NAME = "pkg"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -228,7 +198,7 @@ class RouteSettingsActivity(
             DataStore.editingId = editingId
             runOnDefaultDispatcher {
                 if (editingId == 0L) {
-                    init(intent.getStringExtra(EXTRA_PACKAGE_NAME))
+                    RuleEntity().init()
                 } else {
                     val ruleEntity = SagerDatabase.rulesDao.getById(editingId)
                     if (ruleEntity == null) {
@@ -269,10 +239,6 @@ class RouteSettingsActivity(
 
         val editingId = DataStore.editingId
         if (editingId == 0L) {
-            if (intent.hasExtra(EXTRA_PACKAGE_NAME)) {
-                setResult(RESULT_OK, Intent())
-            }
-
             val entity = RuleEntity().apply { serialize() }
             val created = ProfileManager.createRule(entity)
             DataStore.setRuleShownOnHome(created.id, DataStore.routeDisplayOnHome)

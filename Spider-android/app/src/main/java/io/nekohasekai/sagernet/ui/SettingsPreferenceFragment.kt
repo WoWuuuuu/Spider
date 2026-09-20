@@ -164,6 +164,23 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
         mixedPort.setOnBindEditTextListener(EditTextPreferenceModifiers.Port)
 
+        val autoInterval = findPreference<EditTextPreference>("autoSelectInterval")
+        autoInterval?.setOnBindEditTextListener(EditTextPreferenceModifiers.Number)
+        autoInterval?.summaryProvider = Preference.SummaryProvider<EditTextPreference> { pref ->
+            val v = pref.text?.toIntOrNull()?.coerceAtLeast(1) ?: 10
+            getString(R.string.auto_select_interval_summary, v)
+        }
+        autoInterval?.onPreferenceChangeListener = Preference.OnPreferenceChangeListener { _, newValue ->
+            val v = (newValue as? String)?.toIntOrNull()
+            if (v == null || v < 1) {
+                snackbar(R.string.auto_select_interval_invalid).show()
+                false
+            } else {
+                needReload()
+                true
+            }
+        }
+
         val metedNetwork = findPreference<Preference>(Key.METERED_NETWORK)!!
         if (Build.VERSION.SDK_INT < 28) {
             metedNetwork.remove()

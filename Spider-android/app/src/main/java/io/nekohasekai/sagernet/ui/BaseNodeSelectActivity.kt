@@ -54,6 +54,9 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
     lateinit var nodeList: RecyclerView
     lateinit var emptyView: View
     lateinit var emptyText: TextView
+    lateinit var cardAutoSelect: MaterialCardView
+    lateinit var autoSelectDesc: TextView
+    lateinit var autoSelectCheck: ImageView
 
     private val adapter = ModernNodeAdapter()
     private var allProfiles: List<ProxyEntity> = emptyList()
@@ -80,7 +83,14 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
         nodeList = findViewById(R.id.node_list)
         emptyView = findViewById(R.id.empty_view)
         emptyText = findViewById(R.id.empty_text)
+        cardAutoSelect = findViewById(R.id.card_auto_select)
+        autoSelectDesc = findViewById(R.id.auto_select_desc)
+        autoSelectCheck = findViewById(R.id.auto_select_check)
         selectedGroupId = DataStore.currentGroupId()
+
+        cardAutoSelect.setOnClickListener {
+            onProfileSelected(DataStore.ID_AUTO_BEST)
+        }
 
         toolbar.setTitle(getTitleTextRes())
         toolbar.setNavigationOnClickListener {
@@ -280,6 +290,28 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
         if (isEmpty) {
             emptyText.text = getString(R.string.empty_nodes_hint)
         }
+
+        val isAutoSelected = (initialSelectedId == DataStore.ID_AUTO_BEST) ||
+                (initialSelectedId == 0L && DataStore.selectedProxy == DataStore.ID_AUTO_BEST)
+
+        val primaryColor = MaterialColors.getColor(cardAutoSelect, com.google.android.material.R.attr.colorPrimary)
+        if (isAutoSelected) {
+            cardAutoSelect.strokeColor = primaryColor
+            cardAutoSelect.strokeWidth = (2 * resources.displayMetrics.density).toInt()
+            autoSelectCheck.isVisible = true
+        } else {
+            cardAutoSelect.strokeWidth = 0
+            autoSelectCheck.isInvisible = true
+        }
+
+        val groupNodes = allProfiles.filter { selectedGroupId == 0L || it.groupId == selectedGroupId }
+        val bestNode = groupNodes.filter { it.ping > 0 }.minByOrNull { it.ping }
+        if (bestNode != null) {
+            val bestName = runCatching { bestNode.displayName() }.getOrElse { "#${bestNode.id}" }
+            autoSelectDesc.text = getString(R.string.auto_select_current, bestName, bestNode.ping)
+        } else {
+            autoSelectDesc.text = getString(R.string.auto_select_best_desc)
+        }
     }
 
     // ProfileManager.Listener
@@ -325,6 +357,12 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
                 items[index].ping = ping
                 notifyItemChanged(index)
             }
+            val bestNode = allProfiles.filter { (selectedGroupId == 0L || it.groupId == selectedGroupId) && it.ping > 0 }
+                .minByOrNull { it.ping }
+            if (bestNode != null) {
+                val bestName = runCatching { bestNode.displayName() }.getOrElse { "#${bestNode.id}" }
+                autoSelectDesc.text = getString(R.string.auto_select_current, bestName, bestNode.ping)
+            }
         }
 
         override fun getItemCount(): Int = items.size
@@ -337,8 +375,12 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
 
         override fun onBindViewHolder(holder: ModernNodeViewHolder, position: Int) {
             val entity = items[position]
-            val isSelected = (initialSelectedId != 0L && entity.id == initialSelectedId) ||
-                    (initialSelectedId == 0L && entity.id == DataStore.selectedProxy)
+            val isAutoSelected = (initialSelectedId == DataStore.ID_AUTO_BEST) ||
+                    (initialSelectedId == 0L && DataStore.selectedProxy == DataStore.ID_AUTO_BEST)
+            val isSelected = !isAutoSelected && (
+                (initialSelectedId != 0L && entity.id == initialSelectedId) ||
+                (initialSelectedId == 0L && entity.id == DataStore.selectedProxy)
+            )
 
             holder.bind(entity, isSelected,
                 onClick = { onProfileSelected(entity.id) },

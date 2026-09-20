@@ -215,6 +215,9 @@
     <string name="show_direct_speed">显示直连速度</string>
     <string name="show_direct_speed_sum">在通知中也显示不经过代理的流量速度</string>
     <string name="select_profile">选择配置</string>
+    <string name="auto_select_best_node">自动选择最佳节点</string>
+    <string name="auto_select_best_desc">自动测速并优选延迟最低节点</string>
+    <string name="auto_select_current">当前优选: %1$s (%2$d ms)</string>
     <string name="proxy_chain">链式代理</string>
     <string name="chain_settings">链设置</string>
     <string name="circular_reference">循环引用</string>
@@ -592,5 +595,8 @@
     <string name="route_default_title">默认分流 (Default)</string>
     <string name="route_default_desc">内置兜底 · 未命中自定义规则的所有流量均走此规则</string>
     <string name="route_default_cant_delete">默认兜底规则不可删除</string>
+    <string name="auto_select_interval">自动优选测速周期</string>
+    <string name="auto_select_interval_summary">%1$d 分钟（默认 10 分钟）</string>
+    <string name="auto_select_interval_invalid">测速周期必须为大于等于 1 的整数（单位：分钟）</string>
     <!-- == /Spider new-UI topology == -->
 </resources>

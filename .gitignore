@@ -70,5 +70,6 @@ libbox.so
 libneko/
 migrate.ps1
 sing-box-matsuri/
-tools/
+sing-box-src/
+*.db
 

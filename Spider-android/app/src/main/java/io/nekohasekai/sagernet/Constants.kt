@@ -128,7 +128,6 @@ object Key {
     const val ROUTE_SOURCE = "routeSource"
     const val ROUTE_PROTOCOL = "routeProtocol"
     const val ROUTE_OUTBOUND = "routeOutbound"
-    const val ROUTE_PACKAGES = "routePackages"
     const val ROUTE_DISPLAY_ON_HOME = "routeDisplayOnHome"
 
     const val GROUP_NAME = "groupName"

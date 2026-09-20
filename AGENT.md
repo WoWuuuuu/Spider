@@ -1,169 +1,73 @@
-# Spider — AI Agent 开发指令文档
+# Spider — AI Agent 开发与协作规范
 
-## 项目定位
+> 本文档是 AI 编程助手（如 Antigravity / Claude / Cursor 等）参与 Spider 项目开发时的**最高指令准则**。请务必完整阅读并严格遵守。
 
-Spider 是一个基于 [sing-box](https://github.com/SagerNet/sing-box) 内核的跨平台代理客户端。UI 界面**完全借鉴 sing-box 官方客户端**，唯一新增的功能是：在设置界面增加 **AI Agent 订阅解析**模块。
+---
 
-## 架构总览
+## 1. 真实项目定位（重要 · 拒绝幻想）
 
-```
-┌─────────────────────────────────────────────────┐
-│  Spider (Flutter UI)                            │
-│  ┌─────────┬──────────┬─────────┬────────────┐  │
-│  │Dashboard │ 订阅管理  │ 节点列表 │   设置     │  │
-│  └────┬────┴────┬─────┴────┬────┴─────┬──────┘  │
-│       │         │          │          │          │
-│       │    ┌────▼──────────▼──────────▼──────┐   │
-│       │    │  sing_box Flutter Plugin        │   │
-│       │    │  (pub.dev/packages/sing_box)    │   │
-│       │    └────────────┬───────────────────┘   │
-│       │                 │                       │
-│  ┌────▼─────────────────▼───────────────────┐   │
-│  │  sing-box Core (Go binary)               │   │
-│  │  - Android: SFA (sing-box-for-android)   │   │
-│  │  - iOS:     SFI (sing-box-for-ios)       │   │
-│  │  - Windows: sing-box binary              │   │
-│  │  - macOS:   SFM (sing-box-for-macos)     │   │
-│  └──────────────────────────────────────────┘   │
-│                                                 │
-│  ┌──────────────────────────────────────────┐   │
-│  │  AI Agent 模块 (Spider 独有)              │   │
-│  │  混合订阅解析 → 兼容多版本配置 → 生成config │   │
-│  └──────────────────────────────────────────┘   │
-└─────────────────────────────────────────────────┘
-```
+- **技术栈**：**Android 原生工程**（Kotlin 1.9+、Android View/XML 布局、Room 数据库、Kryo 序列化、Goroutine/JNI）。
+- **零 Flutter 代码**：请勿生成任何 Dart、Flutter、Riverpod、Hive 代码，本项目是 100% Android 原生工程。
+- **内核**：sing-box neko fork（Go 1.23+），通过 `Spider-android/libcore/` 使用 `gomobile` 编译产出 `app/libs/libcore.aar`。
+- **UI 架构**：Android View/XML 架构（**零 Jetpack Compose**）。主界面由自研 Canvas 自绘组件 `TopologyView` 驱动。
 
-## 关键仓库
+---
 
-| 组件 | 仓库 |
-|------|------|
-| sing-box 核心 | https://github.com/SagerNet/sing-box |
-| sing-box Android | https://github.com/SagerNet/sing-box-for-android |
-| sing-box iOS | https://github.com/SagerNet/sing-box-for-ios |
-| sing-box macOS | https://github.com/SagerNet/sing-box-for-macos |
-| Flutter 插件 | https://pub.dev/packages/sing_box |
-
-## 核心功能：AI Agent 订阅解析
-
-这是 Spider 唯一的差异化功能。位于设置页面。
-
-### 流水线
+## 2. 核心代码树索引
 
 ```
-用户输入原始订阅 URL/内容
-         │
-         ▼
-┌─────────────────────┐
-│ 本地正则解析器        │
-│ - sing-box JSON      │
-│ - V2Ray Base64       │
-│ - Clash YAML         │
-│ - SS/SSR URI         │
-└────────┬────────────┘
-         │ 解析失败
-         ▼
-┌─────────────────────┐
-│ AI 兜底解析          │
-│ 动态读取 Hive 中      │
-│ 激活的 AI 模型配置    │
-│ 调用 /chat/completions│
-│ 输出 sing-box 1.14   │
-│ outbounds JSON       │
-└────────┬────────────┘
-         │
-         ▼
-┌─────────────────────┐
-│ 配置模板注入          │
-│ - 合并 Bypass CN 路由│
-│ - 注入 outbounds 节点│
-│ - 生成 Proxy selector│
-│ - 输出 config.json   │
-└─────────────────────┘
+Spider-android/app/src/main/java/
+├── io/nekohasekai/sagernet/
+│   ├── SagerNet.kt              # Application 入口
+│   ├── bg/                      # 后台服务层 (VpnService, BaseService, 流量监控)
+│   ├── database/                # 数据库层 (Room, SagerDatabase, ProxyEntity, Kryo)
+│   ├── fmt/                     # 协议生成器与配置解析 (ConfigBuilder.kt, 各协议 Bean)
+│   └── ui/                      # 界面层
+│       ├── MainActivity.kt      # 单 Activity 宿主
+│       ├── TopologyFragment.kt  # 拓扑主页 (事件分发、浮层、顶栏控制)
+│       ├── topology/            # ★ 拓扑可视化引擎核心
+│       │   ├── TopologyView.kt          # 自绘主 Canvas (背景、连线、卡片、命中检测)
+│       │   ├── TopologyParticleView.kt  # 独立粒子动效 View (高帧率刷新，隔离卡片重绘)
+│       │   ├── TopologyModel.kt         # 拓扑快照数据结构 (TopologySnapshot)
+│       │   ├── TopologyLayout.kt        # 几何坐标预计算 (Unit 换算)
+│       │   ├── TopologyEdges.kt         # 贝塞尔连线与避障算法
+│       │   ├── RuleSignature.kt         # 读侧复刻内核规则，反查流量归属
+│       │   └── ClashApiClient.kt        # 轮询 :9090 Clash API 实时连接与规则
+│       └── SettingsPreferenceFragment.kt # 设置面板
+└── moe/matsuri/nb4a/
+    └── NativeInterface.kt       # JNI 桥接层 (Kotlin ↔ Go 内核通信)
 ```
 
-### 设计原则
+---
 
-1. **本地解析优先**：减少 AI 调用成本，常见格式直接正则匹配
-2. **AI 配置动态读读取**：从 Hive `ai_models_box` 读取用户配置的 API 地址和模型名，**绝不硬编码**
-3. **版本自适应**：AI 兜底时，先检测当前 sing-box 内核版本（通过 `sing-box version` 命令或 package_info），然后在 prompt 中指定输出该版本对应的配置格式（如 1.10 用旧格式、1.14+ 用新 DNS server 格式）
-4. **配置版本转换**：AI 唯一作用是将不同客户端格式（Clash / sing-box 1.10）转换为当前内核版本对应的格式
-5. **路由规则保持原样**：用户订阅自带的分流规则不修改，AI 只做格式转换
+## 3. 开发约束与红线规范
 
-## 技术栈
+### 3.1 品牌约束（字节级不变）
+- [strings.xml](file:///d:/workspace/Spider/Spider-android/app/src/main/res/values/strings.xml) 中的 `app_name` 必须保持为 `"Spider"`。
+- 启动图标（`mipmap-*/ic_launcher*.png`）为项目品牌资产，禁止覆盖或移除。
 
-| 层级 | 技术 |
-|------|------|
-| UI 框架 | Flutter (Dart) |
-| 状态管理 | Riverpod |
-| 本地存储 | Hive |
-| HTTP | Dio |
-| sing-box 调用 | sing_box Flutter Plugin |
-| 平台 | Android / iOS / Windows / macOS |
+### 3.2 拓扑自绘引擎原则
+1. **统一标尺换算**：所有物理坐标必须使用 `TopologyLayout.Unit(w/366f, h/820f)` 统一换算，禁止硬编码像素值。
+2. **禁止在 `onDraw` 中计算布局**：所有卡片和连线坐标必须在 `relayout()` 中一次性算好，`onDraw` 只负责绘制静态 DisplayList。
+3. **粒子必须是独立 View**：卡片包含文字测量，粒子动效只能在 [TopologyParticleView.kt](file:///d:/workspace/Spider/Spider-android/app/src/main/java/io/nekohasekai/sagernet/ui/topology/TopologyParticleView.kt) 自身重绘，严禁让粒子触发主图重绘。
+4. **读侧规则匹配**：严禁侵入内核修改配置标记，所有规则反查统一通过 [RuleSignature.kt](file:///d:/workspace/Spider/Spider-android/app/src/main/java/io/nekohasekai/sagernet/ui/topology/RuleSignature.kt) 完成。
 
-## 开发步骤
+### 3.3 模块分层与整洁代码
+- UI 交互代码禁止直接发起阻塞型底层 I/O；
+- 业务层禁止持有 Activity 或 View 的强引用；
+- 修改配置文件生成逻辑（[ConfigBuilder.kt](file:///d:/workspace/Spider/Spider-android/app/src/main/java/io/nekohasekai/sagernet/fmt/ConfigBuilder.kt)）时，必须确保向前兼容，不得破坏旧协议结构。
 
-### Phase 1：项目初始化
+---
 
-1. `flutter create --org com.spider --project-name spider --platforms=android,ios,windows,macos .`
-2. 配置 pubspec.yaml 依赖
-3. 创建目录结构
-4. 声明 assets/binaries
-5. 配置平台窗口参数
+## 4. 常用构建与验证命令
 
-### Phase 2：AI Agent 模块
+```powershell
+# 进入 Android 工程目录
+cd Spider-android
 
-6. 创建 AiModelConfig 数据模型 (Hive typeId: 0)
-7. 创建 Subscription 数据模型 (Hive typeId: 1)
-8. 编写混合解析服务 (SubscriptionParserService)
-9. 编写配置生成器 (ConfigGenerator)
-10. 编写 AI 模型设置界面
-11. 编写订阅管理界面
+# 编译验证 Kotlin 代码
+.\gradlew.bat :app:compileOssDebugKotlin
 
-### Phase 3：sing-box 集成
-
-12. 集成 sing_box Flutter Plugin
-13. 实现代理启动/停止逻辑
-14. 实现连接状态监控
-15. 实现流量统计展示
-
-## 目录结构
-
+# 打包日常调试 APK
+.\gradlew.bat :app:assembleOssDebug
 ```
-lib/
-├── main.dart
-├── app.dart
-├── core/
-│   ├── theme/
-│   └── database/
-│       └── database_service.dart          # Hive 初始化
-├── features/
-│   ├── dashboard/
-│   │   └── dashboard_page.dart
-│   ├── groups/
-│   │   ├── groups_page.dart
-│   │   └── models/subscription.dart
-│   ├── profiles/
-│   │   └── profiles_page.dart
-│   ├── settings/
-│   │   ├── settings_page.dart
-│   │   ├── models/ai_model_config.dart
-│   │   ├── providers/ai_model_provider.dart
-│   │   └── widgets/ai_model_settings_card.dart
-│   └── core_service/
-│       ├── subscription_parser_service.dart  # 混合解析
-│       └── config_generator.dart             # 配置生成
-assets/
-├── binaries/
-│   ├── windows/
-│   │   ├── sing-box.exe
-│   │   └── wintun.dll
-│   └── android/
-│       └── libbox.so
-```
-
-## UI 规范
-
-- **深色主题**：背景 #121212，卡片 #1E1E1E
-- **iOS**：Cupertino 风格
-- **Android/Windows/macOS**：Material 3
-- **最小窗口**：360x600

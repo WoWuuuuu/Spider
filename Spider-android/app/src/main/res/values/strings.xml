@@ -221,6 +221,9 @@
     <string name="share">Share</string>
     <string name="add_profile">Add Profile</string>
     <string name="select_profile">Select Profile</string>
+    <string name="auto_select_best_node">Auto-Select Best Node</string>
+    <string name="auto_select_best_desc">Automatically test and route to lowest latency node</string>
+    <string name="auto_select_current">Selected: %1$s (%2$d ms)</string>
     <string name="action_socks" translatable="false">SOCKS</string>
     <string name="action_http" translatable="false">HTTP</string>
     <string name="action_shadowsocks" translatable="false">Shadowsocks</string>
@@ -697,4 +700,7 @@
     <string name="route_default_title">Default Route</string>
     <string name="route_default_desc">Built-in Fallback · All traffic not matching custom rules follows this route</string>
     <string name="route_default_cant_delete">Default fallback route cannot be deleted</string>
+    <string name="auto_select_interval">Auto-select Test Interval</string>
+    <string name="auto_select_interval_summary">%1$d minutes (default: 10 minutes)</string>
+    <string name="auto_select_interval_invalid">Interval must be an integer of at least 1 minute</string>
 </resources>

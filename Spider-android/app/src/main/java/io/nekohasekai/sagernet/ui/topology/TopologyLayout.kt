@@ -263,20 +263,31 @@ object TopologyLayout {
 
         val fixed = items.filter { it.w > 0f }.sumOf { it.w.toDouble() }.toFloat()
         val flex = items.count { it.w <= 0f }
-        /* 下限 34 按 unit 放大 —— 原型里 342px 宽区域的经验值。
-           上限取 max(62, 最长标题的需求)：规则少时让卡片长到装得下标题，
-           规则多时（可用宽度本来就不够）自然回落到均分值。
-           不写 max() 的话就是原来那个 bug —— 2 张规则卡各占 62 单位、
-           中间空一大片，而 "Block" 这种 5 个字母的标题照样被切成 "Block…"。 */
-        val flexW = if (flex > 0) {
-            val avail = (w - (n - 1) * gap - fixed) / flex
-            val need = items.filter { it.w <= 0f }.maxOf { it.minW }
-            avail.coerceAtLeast(34f * unit.x).coerceAtMost(maxOf(62f * unit.x, need))
-        } else 0f
+        val avail = (w - (n - 1) * gap - fixed).coerceAtLeast(0f)
+        val sumNeed = items.filter { it.w <= 0f }.sumOf { maxOf(34f * unit.x, it.minW).toDouble() }.toFloat()
+        val widths = FloatArray(n) { i ->
+            val item = items[i]
+            if (item.w > 0f) item.w
+            else if (flex > 0) {
+                val weight = maxOf(34f * unit.x, item.minW)
+                if (sumNeed > 0f) {
+                    val allocated = (avail * (weight / sumNeed)).coerceAtLeast(34f * unit.x)
+                    minOf(allocated, 86f * unit.x)
+                } else {
+                    (avail / flex).coerceIn(34f * unit.x, 62f * unit.x)
+                }
+            } else 0f
+        }
 
-        val widths = FloatArray(n) { if (items[it].w > 0f) items[it].w else flexW }
-        val span = widths.sum() + (n - 1) * gap
-        val sx = x0 + (w - span) / 2f
+        var span = widths.sum() + (n - 1) * gap
+        if (span > w && flex > 0) {
+            val scaleDown = (w - (n - 1) * gap - fixed) / (span - (n - 1) * gap - fixed).coerceAtLeast(1f)
+            for (i in 0 until n) {
+                if (items[i].w <= 0f) widths[i] = (widths[i] * scaleDown).coerceAtLeast(30f * unit.x)
+            }
+            span = widths.sum() + (n - 1) * gap
+        }
+        val sx = x0 + (w - span).coerceAtLeast(0f) / 2f
 
         val cx = (n - 1) / 2f
         val amp = minOf(64f * unit.y, maxOf(24f * unit.y, y1 - y0 - h - 16f * unit.y))

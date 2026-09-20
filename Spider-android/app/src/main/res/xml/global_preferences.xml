@@ -89,6 +89,12 @@
             app:key="connectionTestURL"
             app:title="@string/connection_test_url"
             app:useSimpleSummaryProvider="true" />
+        <EditTextPreference
+            app:defaultValue="10"
+            app:dialogTitle="@string/auto_select_interval"
+            app:icon="@drawable/ic_baseline_speed_24"
+            app:key="autoSelectInterval"
+            app:title="@string/auto_select_interval" />
         <SwitchPreference
             app:defaultValue="true"
             app:icon="@drawable/baseline_construction_24"

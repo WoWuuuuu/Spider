@@ -2,9 +2,11 @@
 <!--
   调试包专用清单 —— 只影响 debug 变体，release 一行都不变。
 
-  目的：让 debug 包在桌面上的名字跟「正在用的那个 Spider」区分开。
-  applicationId 已经在 app/build.gradle.kts 里加了 .newui 后缀（两者装在一起互不覆盖），
-  但**应用名**来自 @string/app_name，光靠包名区分不了 —— 桌面上会是两个一模一样的 "Spider"。
+  目的：让调试包在桌面上的名字跟「日常在用的那个 Spider」区分开。
+  applicationId 由 buildSrc 的 debug 默认后缀给出（→ moe.nb4a.debug），
+  与日常在用的 moe.nb4a **互不覆盖**，可以放心安装；
+  但**应用名**来自 @string/app_name，光靠包名在桌面上分不出来 ——
+  所以这里把 label 改成 "Spider New"。
 
   为什么不用 src/debug/res/values/strings.xml 覆盖 app_name：
   app_name 在 values / values-fa / values-ru / values-uk 四处都有定义，
@@ -18,12 +20,12 @@
     xmlns:tools="http://schemas.android.com/tools">
 
     <application
-        android:label="Spider"
+        android:label="Spider New"
         tools:replace="android:label">
 
         <activity
             android:name="io.nekohasekai.sagernet.ui.MainActivity"
-            android:label="Spider"
+            android:label="Spider New"
             tools:replace="android:label" />
 
     </application>

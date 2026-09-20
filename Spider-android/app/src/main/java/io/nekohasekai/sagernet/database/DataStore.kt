@@ -23,6 +23,8 @@ import moe.matsuri.nb4a.TempDatabase
 
 object DataStore : OnPreferenceDataStoreChangeListener {
 
+    const val ID_AUTO_BEST = -100L
+
     // share service state in main & bg process
     @Volatile
     var serviceState = BaseService.State.Idle
@@ -106,6 +108,7 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var clashApiDefaultSet by configurationStore.boolean("clashApiDefaultSet") { false }
     var enableClashAPI by configurationStore.boolean(Key.ENABLE_CLASH_API) { true }
     var showBottomBar by configurationStore.boolean(Key.SHOW_BOTTOM_BAR)
+    var autoSelectInterval by configurationStore.string("autoSelectInterval") { "10" }
 
     var allowInsecureOnRequest by configurationStore.boolean(Key.ALLOW_INSECURE_ON_REQUEST)
     var networkChangeResetConnections by configurationStore.boolean(Key.NETWORK_CHANGE_RESET_CONNECTIONS) { true }
@@ -251,7 +254,6 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var routeProtocol by profileCacheStore.string(Key.ROUTE_PROTOCOL)
     var routeOutbound by profileCacheStore.stringToInt(Key.ROUTE_OUTBOUND)
     var routeOutboundRule by profileCacheStore.long(Key.ROUTE_OUTBOUND + "Long")
-    var routePackages by profileCacheStore.string(Key.ROUTE_PACKAGES)
     var routeDisplayOnHome by profileCacheStore.boolean(Key.ROUTE_DISPLAY_ON_HOME) { true }
 
     var hiddenHomeRuleIdsRaw by configurationStore.string("hiddenHomeRuleIds") { "" }

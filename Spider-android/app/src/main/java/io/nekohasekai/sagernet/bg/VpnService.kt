@@ -207,10 +207,11 @@ class VpnService : BaseVpnService(),
 
     fun updateUnderlyingNetwork(builder: Builder? = null) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
-            SagerNet.underlyingNetwork?.let {
-                builder?.setUnderlyingNetworks(arrayOf(SagerNet.underlyingNetwork))
-                    ?: setUnderlyingNetworks(arrayOf(SagerNet.underlyingNetwork))
-            }
+            // underlyingNetwork 为 null 表示"当前没有已知的底层网络"，此时必须把 null 传给系统
+            // （系统会按当前默认网络处理）；如果沿用已经失效的旧网络，系统会认为 VPN 没有可用出口，
+            // 表现为切换网络后整个 VPN 断流。
+            val networks = SagerNet.underlyingNetwork?.let { arrayOf(it) }
+            builder?.setUnderlyingNetworks(networks) ?: setUnderlyingNetworks(networks)
         }
     }
 
