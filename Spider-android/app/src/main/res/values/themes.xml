@@ -48,6 +48,74 @@
 
     </style>
 
+    <!-- Hiddify 风格：种子色 #293CA0 + 浅色系（同 Hiddify 截图）。
+         背景近白淡紫、表面纯白、主色靛蓝、强调色浅蓝、状态栏图标深色。 -->
+    <style name="Theme.SagerNet.Hiddify" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/hiddify_seed</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorPrimaryDark">@color/hiddify_seed_dark</item>
+        <item name="colorPrimaryContainer">@color/hiddify_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/hiddify_seed_dark</item>
+        <item name="colorSecondary">@color/hiddify_accent</item>
+        <item name="colorSecondaryContainer">@color/hiddify_primary_container</item>
+        <item name="colorOnSecondaryContainer">@color/hiddify_seed_dark</item>
+        <item name="colorSurface">@color/hiddify_surface</item>
+        <item name="colorOnSurface">@color/hiddify_on_surface</item>
+        <item name="colorSurfaceVariant">@color/hiddify_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/hiddify_on_surface_variant</item>
+        <item name="colorOutline">@color/hiddify_outline</item>
+        <item name="colorOutlineVariant">@color/hiddify_outline</item>
+        <item name="colorAccent">@color/hiddify_accent</item>
+        <item name="colorMaterial100">@color/hiddify_primary_container</item>
+        <item name="colorMaterial300">@color/hiddify_accent</item>
+        <item name="accentOrTextSecondary">?colorPrimary</item>
+        <item name="accentOrTextPrimary">?colorPrimary</item>
+        <item name="primaryOrTextSecondary">?colorPrimary</item>
+        <item name="primaryOrTextPrimary">?colorPrimary</item>
+        <item name="fabColorBackground">?colorPrimary</item>
+        <item name="selectedColorPrimary">?colorPrimary</item>
+        <item name="android:colorBackground">@color/hiddify_bg</item>
+        <item name="android:windowBackground">@color/hiddify_bg</item>
+        <item name="android:statusBarColor">@color/hiddify_bg</item>
+        <item name="android:navigationBarColor">@color/hiddify_surface</item>
+        <item name="android:windowLightStatusBar">@bool/hiddify_light_system_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/hiddify_light_system_bars</item>
+        <item name="actionBarTheme">@style/ThemeOverlay.SagerNet.Toolbar</item>
+        <item name="chipStyle">@style/Widget.MaterialComponents.Chip.Choice.SagerNet</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet</item>
+        <item name="preferenceTheme">@style/PreferenceThemeOverlay.SagerNet</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+    </style>
+
+    <!-- 顶部栏统一用浅色：文字取语义色（夜间自动变亮），图标用同样的深浅灰。 -->
+    <style name="ThemeOverlay.SagerNet.Toolbar" parent="ThemeOverlay.Material3.Light">
+        <item name="colorControlNormal">@color/hiddify_on_surface</item>
+        <item name="android:textColorPrimary">@color/hiddify_on_surface</item>
+        <item name="android:textColorSecondary">@color/hiddify_on_surface_variant</item>
+    </style>
+
+    <style name="Theme.SagerNet.Dialog.Hiddify" parent="Theme.Material3.DayNight.Dialog.Alert">
+        <item name="colorPrimary">@color/hiddify_seed</item>
+        <item name="colorOnPrimary">@color/white</item>
+        <item name="colorPrimaryDark">@color/hiddify_seed_dark</item>
+        <item name="colorPrimaryContainer">@color/hiddify_primary_container</item>
+        <item name="colorOnPrimaryContainer">@color/hiddify_seed_dark</item>
+        <item name="colorSurface">@color/hiddify_surface</item>
+        <item name="colorOnSurface">@color/hiddify_on_surface</item>
+        <item name="colorSurfaceVariant">@color/hiddify_surface_variant</item>
+        <item name="colorOnSurfaceVariant">@color/hiddify_on_surface_variant</item>
+        <item name="colorAccent">@color/hiddify_accent</item>
+        <item name="colorMaterial100">@color/hiddify_primary_container</item>
+        <item name="colorMaterial300">@color/hiddify_accent</item>
+        <item name="primaryOrTextPrimary">?colorPrimary</item>
+        <item name="primaryOrTextSecondary">?colorPrimary</item>
+        <item name="alertDialogTheme">@style/ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet</item>
+        <item name="materialAlertDialogTheme">@style/ThemeOverlay.MaterialComponents.MaterialAlertDialog.SagerNet</item>
+        <item name="windowFixedHeightMajor" type="dimen">95%</item>
+    </style>
+
     <style name="Theme.SagerNet.Dialog" parent="Theme.Material3.DayNight.Dialog.Alert">
         <item name="actionBarStyle">@style/Widget.MaterialComponents.ActionBar.Solid</item>
         <item name="actionModeCloseDrawable">@drawable/ic_navigation_close</item>
@@ -480,6 +548,27 @@
         <item name="android:windowNoTitle">true</item>
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
+    </style>
+
+    <!--
+      设置页文字样式：一级菜单（layout_settings_group_item）和
+      二级页面（androidx Preference）共用这一套，保证点进去前后完全一致。
+    -->
+    <style name="TextAppearance.SagerNet.ItemTitle" parent="TextAppearance.Material3.BodyLarge">
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">?attr/colorOnSurface</item>
+    </style>
+
+    <style name="TextAppearance.SagerNet.ItemSummary" parent="TextAppearance.Material3.BodyMedium">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textStyle">normal</item>
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+
+    <style name="PreferenceThemeOverlay.SagerNet" parent="PreferenceThemeOverlay">
+        <item name="android:textAppearanceListItem">@style/TextAppearance.SagerNet.ItemTitle</item>
+        <item name="android:textAppearanceSmall">@style/TextAppearance.SagerNet.ItemSummary</item>
     </style>
 
 </resources>

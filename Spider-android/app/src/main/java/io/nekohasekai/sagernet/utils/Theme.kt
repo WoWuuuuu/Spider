@@ -30,15 +30,19 @@ object Theme {
     const val GREY = 19
     const val BLUE_GREY = 20
     const val BLACK = 21
+    const val HIDDIFY = 22
 
-    private fun defaultTheme() = PINK_SSR
+    // 新装默认用 Hiddify 的靛蓝色阶，不再是旧的粉色块。
+    private fun defaultTheme() = HIDDIFY
 
+    // 2026-12-16：整体配色统一成 Hiddify 浅色系（靛蓝 + 浅蓝强调），
+    // 不再让 21 套旧主题把页面拆成不同风格——那正是「顶部和内容割裂」的根源。
     fun apply(context: Context) {
-        context.setTheme(getTheme())
+        context.setTheme(R.style.Theme_SagerNet_Hiddify)
     }
 
     fun applyDialog(context: Context) {
-        context.setTheme(getDialogTheme())
+        context.setTheme(R.style.Theme_SagerNet_Dialog_Hiddify)
     }
 
     fun getTheme(): Int {
@@ -72,6 +76,7 @@ object Theme {
             GREY -> R.style.Theme_SagerNet_Grey
             BLUE_GREY -> R.style.Theme_SagerNet_BlueGrey
             BLACK -> R.style.Theme_SagerNet_Black
+            HIDDIFY -> R.style.Theme_SagerNet_Hiddify
             else -> getTheme(defaultTheme())
         }
     }
@@ -99,6 +104,7 @@ object Theme {
             GREY -> R.style.Theme_SagerNet_Dialog_Grey
             BLUE_GREY -> R.style.Theme_SagerNet_Dialog_BlueGrey
             BLACK -> R.style.Theme_SagerNet_Dialog_Black
+            HIDDIFY -> R.style.Theme_SagerNet_Dialog_Hiddify
             else -> getDialogTheme(defaultTheme())
         }
     }

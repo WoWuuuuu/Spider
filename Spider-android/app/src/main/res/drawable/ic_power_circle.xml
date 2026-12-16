@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 圆底白色电源图标：和页面里的圆形按钮是同一套语言 -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="oval">
+            <solid android:color="@color/hiddify_seed" />
+        </shape>
+    </item>
+    <item
+        android:drawable="@drawable/ic_topology_power_24"
+        android:left="3dp"
+        android:top="3dp"
+        android:right="3dp"
+        android:bottom="3dp" />
+</layer-list>

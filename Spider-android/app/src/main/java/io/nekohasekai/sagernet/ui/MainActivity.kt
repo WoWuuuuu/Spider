@@ -11,6 +11,7 @@ import android.os.RemoteException
 import android.view.KeyEvent
 import androidx.activity.addCallback
 import androidx.core.app.ActivityCompat
+import androidx.fragment.app.Fragment
 import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceDataStore
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
@@ -51,6 +52,9 @@ class MainActivity : ThemedActivity(),
 
     lateinit var binding: LayoutMainBinding
 
+    /** 由 Dock 点击触发的导航不要再反过来改 Dock 选中项，避免来回触发。 */
+    private var updatingDock = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -58,14 +62,13 @@ class MainActivity : ThemedActivity(),
         /* 抽屉（`DrawerLayout` + 两个 `NavigationView`）与旧底部 FAB 纸飞机开关已彻底移除。
            新主页的导航在右侧设置面板中，连接/断开总开关统一由顶栏的 ⏻ 负责。 */
 
-        if (savedInstanceState == null) {
-            navigateTo(DEST_HOME)
-        }
         onBackPressedDispatcher.addCallback {
             if (supportFragmentManager.backStackEntryCount > 0) {
                 supportFragmentManager.popBackStack()
-            } else if (supportFragmentManager.findFragmentById(R.id.fragment_holder) is TopologyFragment) {
-                // 主页在返回键上直接退到后台
+            } else if (supportFragmentManager.findFragmentById(R.id.fragment_holder) is RuleHomeFragment ||
+                supportFragmentManager.findFragmentById(R.id.fragment_holder) is SettingsFragment
+            ) {
+                // 两个 Dock 根页在返回键上直接退到后台
                 moveTaskToBack(true)
             } else {
                 navigateTo(DEST_HOME)
@@ -74,6 +77,23 @@ class MainActivity : ThemedActivity(),
 
 
         setContentView(binding.root)
+
+        binding.dock.setOnItemSelectedListener { item ->
+            if (!updatingDock) {
+                when (item.itemId) {
+                    R.id.dock_home -> navigateTo(DEST_HOME)
+                    R.id.dock_settings -> navigateTo(DEST_SETTINGS)
+                }
+            }
+            true
+        }
+
+        // 冷启动（含进程被杀后恢复）都回主页；只有旋转屏幕等配置变化才保留原页面。
+        // 必须放在 setContentView 之后，否则 FragmentManager 的恢复流程会把这里替换的页面覆盖掉。
+        if (savedInstanceState == null || !isChangingConfigurations) {
+            navigateTo(DEST_HOME)
+        }
+
         changeState(BaseService.State.Idle)
         connection.connect(this, this)
         DataStore.configurationStore.registerChangeListener(this)
@@ -247,7 +267,7 @@ class MainActivity : ThemedActivity(),
             }
             .setNeutralButton(android.R.string.cancel, null)
             .setNeutralButton(R.string.action_learn_more) { _, _ ->
-                launchCustomTab("https://matsuridayo.github.io/nb4a-plugin/")
+                launchCustomTab("https://github.com/WoWuuuuu/Spider")
             }
             .show()
     }
@@ -282,9 +302,18 @@ class MainActivity : ThemedActivity(),
     }
 
     @SuppressLint("CommitTransaction")
-    fun displayFragment(fragment: ToolbarFragment) {
+    fun displayFragment(fragment: Fragment) {
         supportFragmentManager.beginTransaction()
             .replace(R.id.fragment_holder, fragment)
+            .commitAllowingStateLoss()
+    }
+
+    /** 子页面：入返回栈，ToolbarFragment 会自动显示返回箭头。 */
+    @SuppressLint("CommitTransaction")
+    fun pushFragment(fragment: Fragment) {
+        supportFragmentManager.beginTransaction()
+            .replace(R.id.fragment_holder, fragment)
+            .addToBackStack(null)
             .commitAllowingStateLoss()
     }
 
@@ -306,6 +335,12 @@ class MainActivity : ThemedActivity(),
      *     后者在旧抽屉里本来就是 `isVisible = false`。留着是为了以后加回来时不用重写。
      */
     fun navigateTo(dest: Int): Boolean {
+        // 必须**先**清子页面再 replace：否则 replace 之后 popBackStack 会把上一页恢复回来，
+        // 表现为「点了底部 Home，屏幕却还停在设置里」。
+        val root = dest == DEST_HOME || dest == DEST_SETTINGS
+        if (root) {
+            while (supportFragmentManager.popBackStackImmediate()) { /* 清掉子页面 */ }
+        }
         when (dest) {
             DEST_HOME -> {
                 /* 主页**只有**新 UI 一种（2026-09-16 用户拍板：新界面转正，旧主页不再出现）。
@@ -316,8 +351,10 @@ class MainActivity : ThemedActivity(),
                      · `ProfileSelectActivity`（长按 ② 规则卡换出口）
                      · `SwitchActivity`（快捷方式里的「切换节点」）
                    删掉它会把这两条路一起打断。这里只是不再让「主页」这个位置落到它身上。 */
-                displayFragment(TopologyFragment())
+                displayFragment(RuleHomeFragment())
             }
+
+            DEST_SUBSCRIPTIONS -> pushFragment(SubscriptionFragment())
 
             DEST_ROUTE -> displayFragment(RouteFragment())
             DEST_SETTINGS -> displayFragment(SettingsFragment())
@@ -325,20 +362,23 @@ class MainActivity : ThemedActivity(),
             DEST_TOOLS -> displayFragment(ToolsFragment())
             DEST_LOGCAT -> displayFragment(LogcatFragment())
             DEST_FAQ -> {
-                launchCustomTab("https://matsuridayo.github.io/")
+                launchCustomTab("https://github.com/WoWuuuuu/Spider")
                 return false
             }
 
             DEST_ABOUT -> displayFragment(AboutFragment())
             DEST_PROMOTION -> {
-                launchCustomTab("https://neko-box.pages.dev/喵")
+                launchCustomTab("https://github.com/WoWuuuuu/Spider")
                 return false
             }
 
             else -> return false
         }
-        /* 这里原来还有一句 `navigation.menu.findItem(id).isChecked = true` ——
-           把抽屉里对应的那一项标成选中。抽屉删掉（2026-09-16）之后没有对象了。 */
+        if (root) {
+            updatingDock = true
+            binding.dock.selectedItemId = if (dest == DEST_HOME) R.id.dock_home else R.id.dock_settings
+            updatingDock = false
+        }
         return true
     }
 
@@ -352,7 +392,7 @@ class MainActivity : ThemedActivity(),
         // 新主页顶栏的 ⏻ 也要跟着变。DataStore.serviceState 是个普通字段（DataStore.kt:28），
         // 不是持久化项、没有变更监听可注册，只能由这里推一下。
         // 这里不是新主页时 findFragmentById 会返回别的类型（或 null），安全跳过。
-        (supportFragmentManager.findFragmentById(R.id.fragment_holder) as? TopologyFragment)
+        (supportFragmentManager.findFragmentById(R.id.fragment_holder) as? RuleHomeFragment)
             ?.onServiceStateChanged()
         if (msg != null) snackbar(getString(R.string.vpn_error, msg)).show()
     }
@@ -452,6 +492,7 @@ class MainActivity : ThemedActivity(),
         /* 页面目标。**刻意不用 `R.id.nav_*`** —— 那些 id 来自
            `res/menu/main_drawer_menu.xml`（抽屉菜单），菜单已经跟着抽屉一起删了。
            「跳页」这件事跟菜单无关，所以自带一组常量，见 [navigateTo]。 */
+        const val DEST_SUBSCRIPTIONS = 99
         const val DEST_HOME = 0
         const val DEST_ROUTE = 1
         const val DEST_SETTINGS = 2

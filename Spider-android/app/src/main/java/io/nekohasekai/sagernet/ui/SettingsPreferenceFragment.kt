@@ -20,6 +20,14 @@ import moe.matsuri.nb4a.ui.*
 
 class SettingsPreferenceFragment : PreferenceFragmentCompat() {
 
+    companion object {
+        /** 只显示这些 PreferenceCategory（传 key，如 cat_general）。不传则显示完整设置。 */
+        const val ARG_CATEGORIES = "categories"
+
+        /** 在选中分类里进一步只显示这些 preference key。 */
+        const val ARG_KEYS = "keys"
+    }
+
     private lateinit var isProxyApps: SwitchPreference
 
     private lateinit var globalCustomConfig: EditConfigPreference
@@ -93,20 +101,7 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
             true
         }
 
-        val appTheme = findPreference<ColorPickerPreference>(Key.APP_THEME)!!
-        appTheme.setOnPreferenceChangeListener { _, newTheme ->
-            if (DataStore.serviceState.started) {
-                SagerNet.reloadService()
-            }
-            val theme = Theme.getTheme(newTheme as Int)
-            app.setTheme(theme)
-            requireActivity().apply {
-                setTheme(theme)
-                ActivityCompat.recreate(this)
-            }
-            true
-        }
-
+        // 主题已固定为 Hiddify 配色（不再提供主题选择器）
         val nightTheme = findPreference<SimpleMenuPreference>(Key.NIGHT_THEME)!!
         nightTheme.setOnPreferenceChangeListener { _, newTheme ->
             Theme.currentNightMode = (newTheme as String).toInt()
@@ -250,6 +245,28 @@ class SettingsPreferenceFragment : PreferenceFragmentCompat() {
         tunImplementation.onPreferenceChangeListener = reloadListener
         acquireWakeLock.onPreferenceChangeListener = reloadListener
         globalCustomConfig.onPreferenceChangeListener = reloadListener
+
+        applyCategoryFilter()
+    }
+
+    /** 设置主页的 10 个分组共用这一份真实设置项，但每组只露出属于自己的那几项。 */
+    private fun applyCategoryFilter() {
+        val categories = arguments?.getStringArray(ARG_CATEGORIES)?.toSet() ?: return
+        val keys = arguments?.getStringArray(ARG_KEYS)?.toSet()
+        val screen = preferenceScreen ?: return
+        for (i in 0 until screen.preferenceCount) {
+            val pref = screen.getPreference(i)
+            if (pref.key !in categories) {
+                pref.isVisible = false
+                continue
+            }
+            if (keys != null && pref is PreferenceCategory) {
+                for (j in 0 until pref.preferenceCount) {
+                    val child = pref.getPreference(j)
+                    if (child.key !in keys) child.isVisible = false
+                }
+            }
+        }
     }
 
     override fun onResume() {

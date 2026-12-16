@@ -18,7 +18,6 @@ import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.appbar.MaterialToolbar
-import com.google.android.material.card.MaterialCardView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.progressindicator.LinearProgressIndicator
@@ -42,8 +41,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.matsuri.nb4a.Protocols
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
+/**
+ * 节点选择页（Hiddify 风格）：
+ *   上面是「在用」的节点列表，下面一行是筛选 / 排序，最下面是半隐藏的休眠代理。
+ *   休眠 = 超出 keep-top 数量、当前没有被内核加载测速的节点；点一下即可唤醒并选中。
+ */
 abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_select),
     ProfileManager.Listener, GroupManager.Listener {
 
@@ -52,13 +57,12 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
     lateinit var searchInput: EditText
     lateinit var btnClearSearch: ImageView
     lateinit var nodeList: RecyclerView
-    lateinit var emptyView: View
-    lateinit var emptyText: TextView
-    lateinit var cardAutoSelect: MaterialCardView
+    lateinit var autoSelectRow: View
     lateinit var autoSelectDesc: TextView
     lateinit var autoSelectCheck: ImageView
+    lateinit var fabSpeedTest: View
 
-    private val adapter = ModernNodeAdapter()
+    private val adapter = PickerAdapter()
     private var allProfiles: List<ProxyEntity> = emptyList()
     private var allGroups: List<ProxyGroup> = emptyList()
     private var selectedGroupId: Long = 0L
@@ -66,12 +70,45 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
     private var currentOrder: Int = GroupOrder.BY_DELAY
     private var isTesting = false
 
+    // keep-top / 筛选状态：只对「展示」起作用
+    private var keepTopCount: Int = DataStore.keepTopCount
+    private var showSleeping: Boolean = DataStore.showSleepingProxies
+    private var statusFilter: String = "all" // all | tested | untested | working | failed
+    // 空 = 全部；支持多选地区；持久化，退出再进来仍保留，自动选路也会遵守
+    private var regionFilter: Set<String> =
+        DataStore.nodeRegionFilter.split(",").map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+    private var protocolFilter: String = "all"
+
     open var initialSelectedId: Long = 0L
 
     @StringRes
     open fun getTitleTextRes(): Int = R.string.select_profile
 
     abstract fun onProfileSelected(profileId: Long)
+
+    /** 列表里的行类型：节点 / 筛选行 / 休眠头 / 空提示。 */
+    sealed class PickerRow {
+        data class Node(val entity: ProxyEntity, val sleeping: Boolean) : PickerRow()
+        data class SleepingHeader(val count: Int, val shown: Boolean) : PickerRow()
+        data class Summary(
+            val total: Int,
+            val running: Int,
+            val available: Int,
+            val unavailable: Int,
+            val keep: Int,
+            val resting: Int,
+        ) : PickerRow()
+        object FilterBar : PickerRow()
+        object Empty : PickerRow()
+    }
+
+    companion object {
+        private const val TYPE_NODE = 0
+        private const val TYPE_FILTER = 1
+        private const val TYPE_SLEEPING = 2
+        private const val TYPE_EMPTY = 3
+        private const val TYPE_SUMMARY = 4
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,14 +118,18 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
         searchInput = findViewById(R.id.search_input)
         btnClearSearch = findViewById(R.id.btn_clear_search)
         nodeList = findViewById(R.id.node_list)
-        emptyView = findViewById(R.id.empty_view)
-        emptyText = findViewById(R.id.empty_text)
-        cardAutoSelect = findViewById(R.id.card_auto_select)
+        autoSelectRow = findViewById(R.id.auto_select_row)
         autoSelectDesc = findViewById(R.id.auto_select_desc)
         autoSelectCheck = findViewById(R.id.auto_select_check)
-        selectedGroupId = DataStore.currentGroupId()
+        fabSpeedTest = findViewById(R.id.fab_speed_test)
+        fabSpeedTest.setOnClickListener { startSpeedTest() }
+        selectedGroupId = if (intent.hasExtra(ProfileSelectActivity.EXTRA_GROUP_ID)) {
+            intent.getLongExtra(ProfileSelectActivity.EXTRA_GROUP_ID, DataStore.currentGroupId())
+        } else {
+            DataStore.currentGroupId()
+        }
 
-        cardAutoSelect.setOnClickListener {
+        autoSelectRow.setOnClickListener {
             onProfileSelected(DataStore.ID_AUTO_BEST)
         }
 
@@ -104,6 +145,14 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
                     startSpeedTest()
                     true
                 }
+                R.id.action_keep_top -> {
+                    showKeepTopDialog()
+                    true
+                }
+                R.id.action_filter -> {
+                    showFilterMenu()
+                    true
+                }
                 R.id.action_sort -> {
                     showSortDialog()
                     true
@@ -112,13 +161,7 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
             }
         }
 
-        val screenWidthDp = resources.configuration.screenWidthDp
-        val spanCount = when {
-            screenWidthDp >= 840 -> 3
-            screenWidthDp >= 600 -> 2
-            else -> 1
-        }
-        nodeList.layoutManager = androidx.recyclerview.widget.GridLayoutManager(this, spanCount)
+        nodeList.layoutManager = androidx.recyclerview.widget.LinearLayoutManager(this)
         nodeList.adapter = adapter
 
         btnClearSearch.setOnClickListener {
@@ -141,6 +184,129 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
         loadData()
     }
 
+    private fun showKeepTopDialog() {
+        val options = arrayOf(3, 5, 10, 20, 50, 100)
+        val labels = options.map { it.toString() }.toTypedArray()
+        val current = options.indexOf(keepTopCount).let { if (it < 0) 1 else it }
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.keep_top_title)
+            .setSingleChoiceItems(labels, current) { dialog, which ->
+                keepTopCount = options[which]
+                DataStore.keepTopCount = keepTopCount
+                showSleeping = false
+                DataStore.showSleepingProxies = false
+                dialog.dismiss()
+                applyFilter()
+            }
+            .show()
+    }
+
+    private fun showFilterMenu() {
+        val items = arrayOf(
+            getString(R.string.filter_status) + ": " + statusLabel(),
+            getString(R.string.filter_region) + ": " + regionLabel(),
+            getString(R.string.filter_protocol) + ": " + protocolLabel(),
+        )
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.node_filter)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> showStatusFilterDialog()
+                    1 -> showRegionFilterDialog()
+                    2 -> showProtocolFilterDialog()
+                }
+            }
+            .show()
+    }
+
+    private fun statusLabel(): String = getString(
+        when (statusFilter) {
+            "tested" -> R.string.filter_tested
+            "untested" -> R.string.filter_untested
+            "working" -> R.string.filter_working
+            "failed" -> R.string.filter_failed
+            else -> R.string.filter_all
+        }
+    )
+
+    private fun regionLabel(): String =
+        if (regionFilter.isEmpty()) getString(R.string.filter_all) else regionFilter.sorted().joinToString(", ")
+
+    private fun protocolLabel(): String =
+        if (protocolFilter == "all") getString(R.string.filter_all) else protocolFilter
+
+    private fun showChoiceDialog(title: String, labels: List<String>, checked: Int, onPick: (Int) -> Unit) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(title)
+            .setSingleChoiceItems(labels.toTypedArray(), checked.coerceAtLeast(0)) { dialog, which ->
+                onPick(which)
+                dialog.dismiss()
+            }
+            .show()
+    }
+
+    private fun showStatusFilterDialog() {
+        val values = listOf("all", "tested", "untested", "working", "failed")
+        val labels = listOf(
+            R.string.filter_all, R.string.filter_tested, R.string.filter_untested,
+            R.string.filter_working, R.string.filter_failed,
+        ).map { getString(it) }
+        showChoiceDialog(
+            getString(R.string.filter_status), labels,
+            values.indexOf(statusFilter).let { if (it < 0) 0 else it },
+        ) { idx ->
+            statusFilter = values[idx]
+            applyFilter()
+        }
+    }
+
+    private fun showRegionFilterDialog() {
+        val codes = groupProfiles()
+            .mapNotNull { NodeRegion.codeOf(it).takeIf { c -> c.isNotBlank() } }
+            .distinct().sorted()
+        if (codes.isEmpty()) return
+        val checked = BooleanArray(codes.size) { codes[it] in regionFilter }
+        val working = regionFilter.toMutableSet()
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.filter_region)
+            .setMultiChoiceItems(codes.toTypedArray(), checked) { _, which, isChecked ->
+                if (isChecked) working += codes[which] else working -= codes[which]
+            }
+            .setNegativeButton(R.string.filter_all) { _, _ ->
+                regionFilter = emptySet()
+                persistRegionFilter()
+                applyFilter()
+            }
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                regionFilter = working.toSet()
+                persistRegionFilter()
+                applyFilter()
+            }
+            .show()
+    }
+
+    private fun persistRegionFilter() {
+        DataStore.nodeRegionFilter = regionFilter.sorted().joinToString(",")
+    }
+
+    private fun showProtocolFilterDialog() {
+        val types = groupProfiles()
+            .map { runCatching { it.displayType() }.getOrDefault("") }
+            .filter { it.isNotBlank() }.distinct().sorted()
+        val values = listOf("all") + types
+        val labels = listOf(getString(R.string.filter_all)) + types
+        showChoiceDialog(
+            getString(R.string.filter_protocol), labels,
+            values.indexOf(protocolFilter).let { if (it < 0) 0 else it },
+        ) { idx ->
+            protocolFilter = values[idx]
+            applyFilter()
+        }
+    }
+
+    private fun groupProfiles(): List<ProxyEntity> =
+        allProfiles.filter { selectedGroupId == 0L || it.groupId == selectedGroupId }
+
     override fun onDestroy() {
         super.onDestroy()
         ProfileManager.removeListener(this)
@@ -150,7 +316,7 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
     private fun showSortDialog() {
         val sortOptions = arrayOf(
             getString(R.string.sort_by_delay),
-            getString(R.string.sort_by_name)
+            getString(R.string.sort_by_name),
         )
         val selectedIndex = if (currentOrder == GroupOrder.BY_NAME) 1 else 0
         MaterialAlertDialogBuilder(this)
@@ -171,7 +337,7 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
             Snackbar.make(toolbar, R.string.testing_progress, Snackbar.LENGTH_SHORT).show()
             return
         }
-        val targets = adapter.getItems().toList()
+        val targets = adapter.getNodeItems().toList()
         if (targets.isEmpty()) return
 
         isTesting = true
@@ -212,9 +378,7 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
             withContext(Dispatchers.Main) {
                 isTesting = false
                 progressTest.isVisible = false
-                if (currentOrder == GroupOrder.BY_DELAY) {
-                    applyFilter()
-                }
+                applyFilter()
             }
         }
     }
@@ -254,18 +418,44 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
         }
     }
 
+    private fun isAutoSelected(): Boolean =
+        (initialSelectedId == DataStore.ID_AUTO_BEST) ||
+                (initialSelectedId == 0L && DataStore.selectedProxy == DataStore.ID_AUTO_BEST)
+
+    private fun isNodeSelected(entity: ProxyEntity): Boolean {
+        if (isAutoSelected()) return false
+        return if (initialSelectedId != 0L) {
+            entity.id == initialSelectedId
+        } else {
+            entity.id == DataStore.selectedProxy
+        }
+    }
+
     private fun applyFilter() {
         val query = searchKeyword.lowercase()
         val filtered = allProfiles.filter { entity ->
             val matchGroup = (selectedGroupId == 0L || entity.groupId == selectedGroupId)
             if (!matchGroup) return@filter false
 
-            if (query.isEmpty()) return@filter true
+            // 状态筛选：ping>0 已测速、ping==-1 失败、ping==0 未测
+            val statusOk = when (statusFilter) {
+                "tested" -> entity.ping > 0 || entity.ping == -1
+                "untested" -> entity.ping == 0
+                "working" -> entity.ping > 0
+                "failed" -> entity.ping == -1
+                else -> true
+            }
+            if (!statusOk) return@filter false
 
+            if (regionFilter.isNotEmpty() && NodeRegion.codeOf(entity) !in regionFilter) return@filter false
+            if (protocolFilter != "all" &&
+                runCatching { entity.displayType() }.getOrDefault("") != protocolFilter
+            ) return@filter false
+
+            if (query.isEmpty()) return@filter true
             val name = runCatching { entity.displayName() }.getOrElse { "" }.lowercase()
             val type = runCatching { entity.displayType() }.getOrElse { "" }.lowercase()
             val addr = runCatching { entity.displayAddress() }.getOrElse { "" }.lowercase()
-
             name.contains(query) || type.contains(query) || addr.contains(query)
         }
 
@@ -274,38 +464,46 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
             GroupOrder.BY_DELAY -> filtered.sortedWith { a, b ->
                 val pa = if (a.ping <= 0) 999999 else a.ping
                 val pb = if (b.ping <= 0) 999999 else b.ping
-                if (pa != pb) {
-                    pa.compareTo(pb)
-                } else {
-                    a.userOrder.compareTo(b.userOrder)
-                }
+                if (pa != pb) pa.compareTo(pb) else a.userOrder.compareTo(b.userOrder)
             }
             else -> filtered.sortedBy { it.userOrder }
         }
 
-        adapter.submitList(sorted)
-        val isEmpty = sorted.isEmpty()
-        emptyView.isVisible = isEmpty
-        nodeList.isVisible = !isEmpty
-        if (isEmpty) {
-            emptyText.text = getString(R.string.empty_nodes_hint)
+        // keep-top：前 N 个保持「清醒」展示，其余折叠为休眠代理
+        val hasSleeping = sorted.size > keepTopCount
+        val inUse = if (hasSleeping) sorted.take(keepTopCount) else sorted
+        val resting = if (hasSleeping) sorted.drop(keepTopCount) else emptyList()
+
+        val rows = ArrayList<PickerRow>()
+        if (sorted.isEmpty()) rows += PickerRow.Empty
+        inUse.forEach { rows += PickerRow.Node(it, sleeping = false) }
+        if (allProfiles.isNotEmpty()) {
+            rows += PickerRow.Summary(
+                total = sorted.size,
+                running = inUse.size,
+                available = sorted.count { it.ping > 0 },
+                unavailable = sorted.count { it.ping == -1 },
+                keep = keepTopCount,
+                resting = resting.size,
+            )
         }
-
-        val isAutoSelected = (initialSelectedId == DataStore.ID_AUTO_BEST) ||
-                (initialSelectedId == 0L && DataStore.selectedProxy == DataStore.ID_AUTO_BEST)
-
-        val primaryColor = MaterialColors.getColor(cardAutoSelect, com.google.android.material.R.attr.colorPrimary)
-        if (isAutoSelected) {
-            cardAutoSelect.strokeColor = primaryColor
-            cardAutoSelect.strokeWidth = (2 * resources.displayMetrics.density).toInt()
-            autoSelectCheck.isVisible = true
-        } else {
-            cardAutoSelect.strokeWidth = 0
-            autoSelectCheck.isInvisible = true
+        if (resting.isNotEmpty()) {
+            rows += PickerRow.SleepingHeader(resting.size, showSleeping)
+            if (showSleeping) resting.forEach { rows += PickerRow.Node(it, sleeping = true) }
         }
+        adapter.submit(rows)
 
-        val groupNodes = allProfiles.filter { selectedGroupId == 0L || it.groupId == selectedGroupId }
-        val bestNode = groupNodes.filter { it.ping > 0 }.minByOrNull { it.ping }
+        // 自动选路卡片选中态
+        val autoSelected = isAutoSelected()
+        autoSelectCheck.isVisible = autoSelected
+        autoSelectDesc.alpha = 1f
+        updateAutoSelectDesc()
+    }
+
+    private fun updateAutoSelectDesc() {
+        val nodes = groupProfiles()
+        val active = nodes.find { it.id == DataStore.autoActiveNodeId && it.ping > 0 }
+        val bestNode = active ?: nodes.filter { it.ping > 0 }.minByOrNull { it.ping }
         if (bestNode != null) {
             val bestName = runCatching { bestNode.displayName() }.getOrElse { "#${bestNode.id}" }
             autoSelectDesc.text = getString(R.string.auto_select_current, bestName, bestNode.ping)
@@ -340,116 +538,144 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
         onMainDispatcher { loadData() }
     }
 
-    inner class ModernNodeAdapter : RecyclerView.Adapter<ModernNodeViewHolder>() {
+    inner class PickerAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
-        private var items: List<ProxyEntity> = emptyList()
+        private var items: List<PickerRow> = emptyList()
 
-        fun getItems(): List<ProxyEntity> = items
+        fun getNodeItems(): List<ProxyEntity> =
+            items.filterIsInstance<PickerRow.Node>().filter { !it.sleeping }.map { it.entity }
 
-        fun submitList(newItems: List<ProxyEntity>) {
-            items = newItems
+        fun submit(rows: List<PickerRow>) {
+            items = rows
             notifyDataSetChanged()
         }
 
         fun notifyPingChanged(profileId: Long, ping: Int) {
-            val index = items.indexOfFirst { it.id == profileId }
+            val index = items.indexOfFirst { it is PickerRow.Node && it.entity.id == profileId }
             if (index != -1) {
-                items[index].ping = ping
+                (items[index] as PickerRow.Node).entity.ping = ping
                 notifyItemChanged(index)
             }
-            val bestNode = allProfiles.filter { (selectedGroupId == 0L || it.groupId == selectedGroupId) && it.ping > 0 }
-                .minByOrNull { it.ping }
-            if (bestNode != null) {
-                val bestName = runCatching { bestNode.displayName() }.getOrElse { "#${bestNode.id}" }
-                autoSelectDesc.text = getString(R.string.auto_select_current, bestName, bestNode.ping)
-            }
+            updateAutoSelectDesc()
         }
 
         override fun getItemCount(): Int = items.size
 
-        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ModernNodeViewHolder {
-            val view = LayoutInflater.from(parent.context)
-                .inflate(R.layout.layout_node_item_modern, parent, false)
-            return ModernNodeViewHolder(view)
+        override fun getItemViewType(position: Int): Int = when (items[position]) {
+            is PickerRow.Node -> TYPE_NODE
+            is PickerRow.FilterBar -> TYPE_FILTER
+            is PickerRow.SleepingHeader -> TYPE_SLEEPING
+            is PickerRow.Summary -> TYPE_SUMMARY
+            PickerRow.Empty -> TYPE_EMPTY
         }
 
-        override fun onBindViewHolder(holder: ModernNodeViewHolder, position: Int) {
-            val entity = items[position]
-            val isAutoSelected = (initialSelectedId == DataStore.ID_AUTO_BEST) ||
-                    (initialSelectedId == 0L && DataStore.selectedProxy == DataStore.ID_AUTO_BEST)
-            val isSelected = !isAutoSelected && (
-                (initialSelectedId != 0L && entity.id == initialSelectedId) ||
-                (initialSelectedId == 0L && entity.id == DataStore.selectedProxy)
-            )
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): RecyclerView.ViewHolder {
+            val inflater = LayoutInflater.from(parent.context)
+            return when (viewType) {
+                TYPE_NODE -> NodeHolder(inflater.inflate(R.layout.layout_node_item_modern, parent, false))
+                TYPE_FILTER -> FilterHolder(inflater.inflate(R.layout.layout_node_picker_filter_row, parent, false))
+                TYPE_SLEEPING -> SleepingHolder(inflater.inflate(R.layout.layout_node_picker_sleeping_row, parent, false))
+                TYPE_SUMMARY -> SummaryHolder(inflater.inflate(R.layout.layout_node_picker_summary, parent, false))
+                else -> EmptyHolder(inflater.inflate(R.layout.layout_node_picker_empty_row, parent, false))
+            }
+        }
 
-            holder.bind(entity, isSelected,
-                onClick = { onProfileSelected(entity.id) },
-                onTestClick = { testSingleNode(entity) }
-            )
+        override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
+            when (val row = items[position]) {
+                is PickerRow.Node -> (holder as NodeHolder).bind(row.entity, row.sleeping)
+                is PickerRow.SleepingHeader -> (holder as SleepingHolder).bind(row)
+                is PickerRow.Summary -> (holder as SummaryHolder).bind(row)
+                PickerRow.FilterBar -> (holder as FilterHolder).bind()
+                PickerRow.Empty -> Unit
+            }
         }
     }
 
-    inner class ModernNodeViewHolder(view: View) : RecyclerView.ViewHolder(view) {
-        private val card: MaterialCardView = view.findViewById(R.id.node_card)
+    private fun nodeSubtitleOf(entity: ProxyEntity): String {
+        val parts = ArrayList<String>()
+        runCatching { entity.displayType() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { parts += it }
+        val bean = runCatching { entity.requireBean() }.getOrNull()
+        when (bean) {
+            is io.nekohasekai.sagernet.fmt.v2ray.StandardV2RayBean -> {
+                val t = bean.type?.lowercase().orEmpty()
+                if (t.isNotBlank() && t != "tcp") parts += t.uppercase()
+                val sec = bean.security?.lowercase().orEmpty()
+                if (sec.isNotBlank() && sec != "none") parts += sec.uppercase()
+            }
+            is io.nekohasekai.sagernet.fmt.shadowsocks.ShadowsocksBean -> {
+                bean.method?.takeIf { it.isNotBlank() }?.let { parts += it }
+            }
+        }
+        return parts.joinToString(" · ")
+    }
+
+    inner class NodeHolder(view: View) : RecyclerView.ViewHolder(view) {
+        private val nodeFlag: TextView = view.findViewById(R.id.node_flag)
+        private val nodeAwakeBadge: View = view.findViewById(R.id.node_awake_badge)
         private val nodeName: TextView = view.findViewById(R.id.node_name)
-        private val nodeTypeBadge: TextView = view.findViewById(R.id.node_type_badge)
-        private val nodeServer: TextView = view.findViewById(R.id.node_server)
+        private val nodeSubtitle: TextView = view.findViewById(R.id.node_subtitle)
         private val nodeDelay: TextView = view.findViewById(R.id.node_delay)
         private val nodeCheck: ImageView = view.findViewById(R.id.node_check)
 
-        fun bind(entity: ProxyEntity, isSelected: Boolean, onClick: () -> Unit, onTestClick: () -> Unit) {
+        fun bind(entity: ProxyEntity, sleeping: Boolean) {
             val name = runCatching { entity.displayName() }.getOrElse { "#${entity.id}" }
-            val type = runCatching { entity.displayType() }.getOrElse { "Unknown" }
-            val addr = runCatching { entity.displayAddress() }.getOrElse { "" }
 
             nodeName.text = name
-            nodeTypeBadge.text = type
-            with(Protocols) {
-                nodeTypeBadge.setTextColor(itemView.context.getProtocolColor(entity.type))
-            }
-            nodeServer.text = addr
+            nodeFlag.text = NodeRegion.flagOf(NodeRegion.codeOf(entity))
+            nodeSubtitle.text = nodeSubtitleOf(entity)
+            // 橙色闪电徽标 = 正在「值班」的节点（非休眠区）
+            nodeAwakeBadge.isVisible = !sleeping
 
-            val ping = entity.ping
-            if (ping > 0) {
-                nodeDelay.text = "${ping} ms"
-                nodeDelay.setTextColor(
-                    if (ping < 200) Color.parseColor("#4CAF50")
-                    else if (ping < 500) Color.parseColor("#FF9800")
-                    else Color.parseColor("#F44336")
-                )
+            val primaryColor = MaterialColors.getColor(itemView, com.google.android.material.R.attr.colorPrimary)
+            val onSurfaceColor = MaterialColors.getColor(itemView, com.google.android.material.R.attr.colorOnSurface)
+            val secondaryColor = MaterialColors.getColor(itemView, com.google.android.material.R.attr.colorOnSurfaceVariant)
+
+            if (sleeping) {
+                // 休眠代理：变淡、不显示延迟（没有被内核加载）
+                itemView.alpha = 0.55f
+                nodeName.setTextColor(onSurfaceColor)
+                nodeDelay.text = itemView.context.getString(R.string.node_sleeping)
+                nodeDelay.setTextColor(secondaryColor)
                 nodeDelay.isVisible = true
-            } else if (ping == -1) {
-                nodeDelay.text = itemView.context.getString(R.string.unavailable)
-                nodeDelay.setTextColor(Color.parseColor("#F44336"))
-                nodeDelay.isVisible = true
-            } else {
-                nodeDelay.text = "⚡"
-                nodeDelay.setTextColor(Color.parseColor("#808080"))
-                nodeDelay.isVisible = true
-            }
-
-            nodeDelay.setOnClickListener {
-                nodeDelay.text = "..."
-                onTestClick()
-            }
-
-            val primaryColor = MaterialColors.getColor(card, com.google.android.material.R.attr.colorPrimary)
-
-            if (isSelected) {
-                card.strokeColor = primaryColor
-                card.strokeWidth = (2 * itemView.resources.displayMetrics.density).toInt()
-                nodeCheck.isVisible = true
-                nodeCheck.imageTintList = ColorStateList.valueOf(primaryColor)
-            } else {
-                card.strokeColor = Color.TRANSPARENT
-                card.strokeWidth = 0
+                nodeDelay.setOnClickListener(null)
                 nodeCheck.isInvisible = true
+            } else {
+                itemView.alpha = 1f
+                val selected = isNodeSelected(entity)
+                nodeName.setTextColor(if (selected) primaryColor else onSurfaceColor)
+                nodeCheck.isVisible = selected
+                nodeCheck.imageTintList = ColorStateList.valueOf(primaryColor)
+
+                val ping = entity.ping
+                if (ping > 0) {
+                    nodeDelay.text = ping.toString()
+                    nodeDelay.setTextColor(
+                        if (ping < 200) Color.parseColor("#2E9E5B")
+                        else if (ping < 500) Color.parseColor("#F59E0B")
+                        else Color.parseColor("#E0524B")
+                    )
+                    nodeDelay.isVisible = true
+                } else if (ping == -1) {
+                    nodeDelay.text = itemView.context.getString(R.string.unavailable)
+                    nodeDelay.setTextColor(Color.parseColor("#E0524B"))
+                    nodeDelay.isVisible = true
+                } else {
+                    nodeDelay.text = "—"
+                    nodeDelay.setTextColor(secondaryColor)
+                    nodeDelay.isVisible = true
+                }
+
+                nodeDelay.setOnClickListener {
+                    nodeDelay.text = "..."
+                    testSingleNode(entity)
+                }
             }
 
-            card.setOnClickListener {
-                onClick()
+            itemView.setOnClickListener {
+                // 休眠节点点一下即被唤醒并选中
+                onProfileSelected(entity.id)
             }
-            card.setOnLongClickListener {
+            itemView.setOnLongClickListener {
                 runCatching {
                     itemView.context.startActivity(
                         entity.settingIntent(itemView.context, false)
@@ -459,4 +685,88 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
             }
         }
     }
+
+    inner class SummaryHolder(view: View) : RecyclerView.ViewHolder(view) {
+        private val summaryRunning: TextView = view.findViewById(R.id.summary_running)
+        private val summaryRunningTotal: TextView = view.findViewById(R.id.summary_running_total)
+        private val summaryAvailable: TextView = view.findViewById(R.id.summary_available)
+        private val summaryUnavailable: TextView = view.findViewById(R.id.summary_unavailable)
+        private val summaryProgress: com.google.android.material.progressindicator.LinearProgressIndicator =
+            view.findViewById(R.id.summary_progress)
+        private val btnChangeCount: TextView = view.findViewById(R.id.btn_change_count)
+        private val chipFastest: TextView = view.findViewById(R.id.chip_fastest)
+        private val chipRegion: TextView = view.findViewById(R.id.chip_region)
+        private val restingCard: View = view.findViewById(R.id.resting_card)
+        private val restingTitle: TextView = view.findViewById(R.id.resting_title)
+        private val btnTestAgain: TextView = view.findViewById(R.id.btn_test_again)
+
+        fun bind(row: PickerRow.Summary) {
+            val ctx = itemView.context
+            summaryRunning.text = row.running.toString()
+            summaryRunningTotal.text = " / ${row.total} " + ctx.getString(R.string.node_running)
+            summaryAvailable.text = ctx.getString(R.string.node_available_count, row.available)
+            summaryUnavailable.text = ctx.getString(R.string.node_unavailable_count, row.unavailable)
+            summaryProgress.max = row.total.coerceAtLeast(1)
+            summaryProgress.setProgressCompat(row.running.coerceAtMost(row.total), false)
+
+            chipFastest.text = ctx.getString(R.string.node_fastest_chip, row.keep, row.available)
+            val regionText = if (regionFilter.isEmpty()) {
+                ctx.getString(R.string.filter_all)
+            } else {
+                regionFilter.sorted().joinToString(" ") { NodeRegion.flagOf(it) }
+            }
+            chipRegion.text = ctx.getString(R.string.node_region_chip) + " " + regionText
+
+            restingCard.isVisible = row.resting > 0
+            restingTitle.text = ctx.getString(R.string.node_resting_title, row.resting)
+
+            btnChangeCount.setOnClickListener { showKeepTopDialog() }
+            chipFastest.setOnClickListener { showKeepTopDialog() }
+            chipRegion.setOnClickListener { showRegionFilterDialog() }
+            btnTestAgain.setOnClickListener { startSpeedTest() }
+        }
+    }
+
+    inner class FilterHolder(view: View) : RecyclerView.ViewHolder(view) {
+        private val btnFilter: TextView = view.findViewById(R.id.btn_filter)
+        private val btnSort: TextView = view.findViewById(R.id.btn_sort)
+
+        fun bind() {
+            val active = listOf(
+                statusFilter != "all", regionFilter.isNotEmpty(), protocolFilter != "all",
+            ).count { it }
+            btnFilter.text = if (active > 0) {
+                itemView.context.getString(R.string.node_filter) + " ($active)"
+            } else {
+                itemView.context.getString(R.string.node_filter)
+            }
+            val sortName = if (currentOrder == GroupOrder.BY_NAME) {
+                itemView.context.getString(R.string.sort_by_name)
+            } else {
+                itemView.context.getString(R.string.sort_by_delay)
+            }
+            btnSort.text = itemView.context.getString(R.string.action_sort) + ": " + sortName
+            btnFilter.setOnClickListener { showFilterMenu() }
+            btnSort.setOnClickListener { showSortDialog() }
+        }
+    }
+
+    inner class SleepingHolder(view: View) : RecyclerView.ViewHolder(view) {
+        private val header: TextView = view.findViewById(R.id.sleeping_header)
+
+        fun bind(row: PickerRow.SleepingHeader) {
+            header.text = if (row.shown) {
+                itemView.context.getString(R.string.sleeping_proxies_hide)
+            } else {
+                itemView.context.getString(R.string.sleeping_proxies, row.count)
+            }
+            header.setOnClickListener {
+                showSleeping = !showSleeping
+                DataStore.showSleepingProxies = showSleeping
+                applyFilter()
+            }
+        }
+    }
+
+    inner class EmptyHolder(view: View) : RecyclerView.ViewHolder(view)
 }

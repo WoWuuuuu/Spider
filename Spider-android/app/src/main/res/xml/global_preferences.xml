@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <!-- Category 1: 路由分流 (Routing & Rules) -->
-    <PreferenceCategory app:title="@string/settings_group_routing">
+    <PreferenceCategory app:key="cat_routing" app:title="@string/settings_group_routing">
         <Preference
             app:key="routingRulesLink"
             app:icon="@drawable/ic_baseline_rule_folder_24"
@@ -57,7 +57,7 @@
     </PreferenceCategory>
 
     <!-- Category 2: 调试与工具 (Debug & Tools) -->
-    <PreferenceCategory app:title="@string/settings_group_debug">
+    <PreferenceCategory app:key="cat_debug" app:title="@string/settings_group_debug">
         <Preference
             app:key="backupAndToolsLink"
             app:icon="@drawable/baseline_construction_24"
@@ -95,6 +95,14 @@
             app:icon="@drawable/ic_baseline_speed_24"
             app:key="autoSelectInterval"
             app:title="@string/auto_select_interval" />
+        <moe.matsuri.nb4a.ui.SimpleMenuPreference
+            app:defaultValue="lowest"
+            app:entries="@array/auto_select_strategy"
+            app:entryValues="@array/auto_select_strategy_values"
+            app:icon="@drawable/ic_baseline_speed_24"
+            app:key="autoSelectStrategy"
+            app:title="@string/auto_select_strategy"
+            app:useSimpleSummaryProvider="true" />
         <SwitchPreference
             app:defaultValue="true"
             app:icon="@drawable/baseline_construction_24"
@@ -104,7 +112,7 @@
     </PreferenceCategory>
 
     <!-- Category 3: DNS -->
-    <PreferenceCategory app:title="@string/cag_dns">
+    <PreferenceCategory app:key="cat_dns" app:title="@string/cag_dns">
         <EditTextPreference
             app:defaultValue="https://dns.google/dns-query"
             app:icon="@drawable/ic_action_dns"
@@ -153,7 +161,7 @@
     </PreferenceCategory>
 
     <!-- Category 4: 连接与入站 (Connection & Inbound) -->
-    <PreferenceCategory app:title="@string/settings_group_connection">
+    <PreferenceCategory app:key="cat_connection" app:title="@string/settings_group_connection">
         <EditTextPreference
             app:icon="@drawable/ic_maps_directions_boat"
             app:key="mixedPort"
@@ -196,17 +204,13 @@
     </PreferenceCategory>
 
     <!-- Category 5: 常规与外观 (General & Appearance) -->
-    <PreferenceCategory app:title="@string/settings_group_general">
+    <PreferenceCategory app:key="cat_general" app:title="@string/settings_group_general">
         <SwitchPreference
             app:defaultValue="false"
             app:icon="@drawable/ic_communication_phonelink_ring"
             app:key="isAutoConnect"
             app:summary="@string/auto_connect_summary"
             app:title="@string/auto_connect" />
-        <moe.matsuri.nb4a.ui.ColorPickerPreference
-            android:title="@string/theme"
-            app:icon="@drawable/ic_baseline_color_lens_24"
-            app:key="appTheme" />
         <moe.matsuri.nb4a.ui.SimpleMenuPreference
             app:defaultValue="0"
             app:entries="@array/night_mode"
@@ -243,14 +247,10 @@
             app:key="alwaysShowAddress"
             app:summary="@string/always_show_address_sum"
             app:title="@string/always_show_address" />
-        <Preference
-            app:key="aboutLink"
-            app:icon="@drawable/ic_baseline_info_24"
-            app:title="@string/menu_about" />
     </PreferenceCategory>
 
     <!-- Category 6: 高级选项 (Advanced Options) -->
-    <PreferenceCategory app:title="@string/settings_group_advanced">
+    <PreferenceCategory app:key="cat_advanced" app:title="@string/settings_group_advanced">
         <moe.matsuri.nb4a.ui.SimpleMenuPreference
             app:defaultValue="vpn"
             app:entries="@array/service_modes"

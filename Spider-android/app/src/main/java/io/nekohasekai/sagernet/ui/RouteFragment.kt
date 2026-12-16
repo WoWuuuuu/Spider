@@ -34,8 +34,9 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
     val selectDefaultProxy = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             val profileId = result.data?.getLongExtra(ProfileSelectActivity.EXTRA_PROFILE_ID, 0L) ?: 0L
-            if (profileId > 0) {
+            if (profileId != 0L) {
                 DataStore.selectedProxy = profileId
+                DataStore.currentProfile = profileId
                 ruleAdapter.notifyItemChanged(ruleAdapter.ruleList.size + 1)
             }
         }
@@ -120,6 +121,9 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
         when (item.itemId) {
             R.id.action_new_route -> {
                 startActivity(Intent(context, RouteSettingsActivity::class.java))
+            }
+            R.id.action_proxied_apps -> {
+                startActivity(Intent(context, AppManagerActivity::class.java))
             }
             R.id.action_reset_route -> {
                 MaterialAlertDialogBuilder(activity).setTitle(R.string.confirm)
@@ -282,7 +286,7 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
         inner class DocumentHolder(binding: LayoutEmptyRouteBinding) : RecyclerView.ViewHolder(binding.root) {
             fun bind() {
                 itemView.setOnClickListener {
-                    it.context.launchCustomTab("https://matsuridayo.github.io/nb4a-route/")
+                    it.context.launchCustomTab("https://github.com/WoWuuuuu/Spider")
                 }
             }
         }
@@ -345,15 +349,18 @@ class RouteFragment : ToolbarFragment(R.layout.layout_route), Toolbar.OnMenuItem
                 binding.profileName.setText(R.string.route_default_title)
                 binding.profileType.setText(R.string.route_default_desc)
                 val profile = ProfileManager.getProfile(DataStore.selectedProxy)
-                binding.routeOutbound.text = profile?.displayName() ?: getString(R.string.route_proxy)
+                binding.routeOutbound.text = when {
+                    DataStore.selectedProxy == DataStore.ID_AUTO_BEST -> getString(R.string.auto_select_short)
+                    else -> profile?.displayName() ?: getString(R.string.route_proxy)
+                }
                 binding.displayOnHome.visibility = View.GONE
                 binding.share.visibility = View.GONE
                 binding.enable.isChecked = true
                 binding.enable.isEnabled = false
                 val onClick = View.OnClickListener {
                     val intent = Intent(requireContext(), ProfileSelectActivity::class.java)
-                    if (DataStore.selectedProxy > 0) {
-                        intent.putExtra(ProfileSelectActivity.EXTRA_SELECTED, DataStore.selectedProxy)
+                    if (DataStore.selectedProxy != 0L) {
+                        intent.putExtra(ProfileSelectActivity.EXTRA_SELECTED_ID, DataStore.selectedProxy)
                     }
                     selectDefaultProxy.launch(intent)
                 }

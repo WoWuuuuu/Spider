@@ -110,6 +110,27 @@ object DataStore : OnPreferenceDataStoreChangeListener {
     var showBottomBar by configurationStore.boolean(Key.SHOW_BOTTOM_BAR)
     var autoSelectInterval by configurationStore.string("autoSelectInterval") { "10" }
 
+    /** 自动选路策略：lowest / stable / spread / first-alive / gaming / streaming（对齐 Hiddify）。 */
+    var autoSelectStrategy by configurationStore.string("autoSelectStrategy") { "lowest" }
+
+    /** 自动选路当前正在使用的节点 id（连接时选出来 / 故障切换后更新）。 */
+    var autoActiveNodeId by configurationStore.long("autoActiveNodeId") { 0L }
+
+    /** 节点选择器「优先运行」数量；其余节点折叠为休眠代理。 */
+    var keepTopCount by configurationStore.int("keepTopCount") { 5 }
+
+    /** 节点选择器里是否展开休眠代理（默认折叠，半隐藏）。 */
+    var showSleepingProxies by configurationStore.boolean("showSleepingProxies") { false }
+
+    /** 节点选择器里选中的地区筛选（逗号分隔的地区码，空 = 全部）；自动选路也会遵守它。 */
+    var nodeRegionFilter by configurationStore.string("nodeRegionFilter") { "" }
+
+    /** 主页磁贴顺序（规则 id 逗号分隔，0 表示「默认分流」）。 */
+    var homeTileOrder by configurationStore.string("homeTileOrder") { "" }
+
+    /** 主页磁贴尺寸（`规则id:宽x高` 逗号分隔，例如 `0:2x2,7:1x1`）。 */
+    var homeTileSizes by configurationStore.string("homeTileSizes") { "" }
+
     var allowInsecureOnRequest by configurationStore.boolean(Key.ALLOW_INSECURE_ON_REQUEST)
     var networkChangeResetConnections by configurationStore.boolean(Key.NETWORK_CHANGE_RESET_CONNECTIONS) { true }
     var wakeResetConnections by configurationStore.boolean(Key.WAKE_RESET_CONNECTIONS)

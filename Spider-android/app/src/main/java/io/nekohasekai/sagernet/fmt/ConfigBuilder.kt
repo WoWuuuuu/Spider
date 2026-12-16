@@ -462,19 +462,21 @@ fun buildConfig(
 
         // build outbounds
         if (isAutoBest) {
-            val list = group?.id?.let { SagerDatabase.proxyDao.getByGroup(it) }.orEmpty()
-            list.forEach {
+            // 自动选路：连接前由 AutoSelector 全测选秀，选中的节点写进 autoActiveNodeId；
+            // 这里用 selector 而不是 urltest —— 节点顺序/切换时机由 App 层按策略控制，
+            // 挂了可以热切到下一个可用节点（不用重连），其余节点不参与测速 = 休眠。
+            val all = group?.id?.let { SagerDatabase.proxyDao.getByGroup(it) }.orEmpty()
+            all.forEach {
                 tagMap[it.id] = buildChain(it.id, it)
             }
             if (tagMap.isNotEmpty()) {
-                val intervalMinutes = DataStore.autoSelectInterval.toIntOrNull()?.coerceAtLeast(1) ?: 10
-                outbounds.add(0, Outbound_URLTestOptions().apply {
-                    type = "urltest"
+                val activeId = DataStore.autoActiveNodeId
+                val defaultTag = tagMap[activeId] ?: tagMap.values.first()
+                outbounds.add(0, Outbound_SelectorOptions().apply {
+                    type = "selector"
                     tag = TAG_PROXY
+                    default_ = defaultTag
                     outbounds = tagMap.values.toList()
-                    tolerance = 50
-                    url = DataStore.connectionTestURL
-                    _hack_config_map["interval"] = "${intervalMinutes}m"
                 })
             } else {
                 buildChain(0, proxy)

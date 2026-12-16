@@ -11,6 +11,7 @@ class ProfileSelectActivity : BaseNodeSelectActivity() {
         const val EXTRA_SELECTED = "selected"
         const val EXTRA_PROFILE_ID = "id"
         const val EXTRA_SELECTED_ID = "selected_id"
+        const val EXTRA_GROUP_ID = "group_id"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

@@ -25,7 +25,14 @@
         <item>@color/material_grey_500</item>
         <item>@color/material_blue_grey_500</item>
         <item>@color/material_light_black</item>
+        <item>@color/hiddify_seed</item>
     </integer-array>
+
+    <!-- Hiddify 风格的靛蓝种子色（Material 3 ColorScheme.fromSeed 的 0xFF293CA0） -->
+    <color name="hiddify_seed">#293CA0</color>
+    <color name="hiddify_seed_dark">#1B2A73</color>
+    <color name="hiddify_seed_light">#C5CAE9</color>
+    <color name="hiddify_accent">#7986CB</color>
 
     <color name="material_amber_100">#FFECB3</color>
     <color name="material_amber_200">#FFE082</color>
@@ -291,4 +298,41 @@
     <color name="preference_simple_menu_background">#FAFAFA</color>
 
     <color name="overlay_blur_color">#E6F5F5F5</color>
+    <color name="node_card_bg">#ECF0FA</color>
+    <color name="node_card_inner">#DDE3F3</color>
+    <color name="node_pill_bg">#D6DEF5</color>
+    <color name="node_chip_warn_bg">#FBEAD2</color>
+    <color name="node_warn_text">#B45309</color>
+    <color name="node_ok_green">#2E9E5B</color>
+    <color name="node_bad_red">#E0524B</color>
+
+    <!-- Hiddify 截图同款浅色系：近白淡紫底 + 纯白表面 + 靛蓝主色 + 浅蓝强调 -->
+    <color name="hiddify_bg">#F7F7FC</color>
+    <color name="hiddify_surface">#FFFFFF</color>
+    <color name="hiddify_surface_variant">#EEF1F9</color>
+    <color name="hiddify_on_surface">#17171F</color>
+    <color name="hiddify_on_surface_variant">#6E7183</color>
+    <color name="hiddify_outline">#E3E6F0</color>
+    <color name="hiddify_primary_container">#DCE4F8</color>
+    <color name="hiddify_soft_blue">#C9D8F5</color>
+
+    <!-- 磁贴配色：浅色底 + 同色系深色图标/文字，和浅色页面融在一起 -->
+    <color name="tile_bg_indigo">#E9ECF8</color>
+    <color name="tile_accent_indigo">#2B3C9E</color>
+    <color name="tile_bg_teal">#E1EFF1</color>
+    <color name="tile_accent_teal">#00696F</color>
+    <color name="tile_bg_purple">#EDE8F7</color>
+    <color name="tile_accent_purple">#5B3FA8</color>
+    <color name="tile_bg_pink">#FBE9EF</color>
+    <color name="tile_accent_pink">#B02A62</color>
+    <color name="tile_bg_green">#E4F2E9</color>
+    <color name="tile_accent_green">#2C7A4E</color>
+    <color name="tile_bg_red">#FBE8E6</color>
+    <color name="tile_accent_red">#C0392B</color>
+    <color name="tile_bg_amber">#FBF0DC</color>
+    <color name="tile_accent_amber">#A76B12</color>
+    <color name="tile_bg_slate">#E9ECF1</color>
+    <color name="tile_accent_slate">#40506B</color>
+    <color name="tile_title_text">#1B1F2E</color>
+    <color name="tile_sub_text">#6B7085</color>
 </resources>

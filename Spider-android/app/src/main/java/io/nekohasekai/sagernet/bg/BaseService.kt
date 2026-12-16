@@ -105,6 +105,7 @@ class BaseService {
 
         val binder = Binder(this)
         var connectingJob: Job? = null
+        var autoSelectJob: Job? = null
 
         fun changeState(s: State, msg: String? = null) {
             if (state == s && msg == null) return
@@ -270,6 +271,8 @@ class BaseService {
             data.changeState(State.Stopping)
 
             runOnMainDispatcher {
+                data.autoSelectJob?.cancel()
+                data.autoSelectJob = null
                 data.connectingJob?.cancelAndJoin() // ensure stop connecting first
                 // we use a coroutineScope here to allow clean-up in parallel
                 coroutineScope {
@@ -363,8 +366,15 @@ class BaseService {
             val profile: ProxyEntity? = if (selected == DataStore.ID_AUTO_BEST) {
                 val groupId = DataStore.currentGroupId()
                 val groupNodes = SagerDatabase.proxyDao.getByGroup(groupId)
-                val base = groupNodes.filter { it.ping > 0 }.minByOrNull { it.ping } ?: groupNodes.firstOrNull()
-                base?.copy(id = DataStore.ID_AUTO_BEST)
+                if (groupNodes.isEmpty()) {
+                    null
+                } else {
+                    val activeId = DataStore.autoActiveNodeId
+                    val base = groupNodes.find { it.id == activeId }
+                        ?: groupNodes.filter { it.ping > 0 }.minByOrNull { it.ping }
+                        ?: groupNodes.first()
+                    base.copy(id = DataStore.ID_AUTO_BEST)
+                }
             } else {
                 SagerDatabase.proxyDao.getById(selected)
             }
@@ -411,12 +421,23 @@ class BaseService {
             }
 
             data.changeState(State.Connecting)
+            val serviceInterface = this
             runOnMainDispatcher {
                 try {
                     data.notification = createNotification(ServiceNotification.genTitle(profile))
 
                     Executable.killAll()    // clean up old processes
                     preInit()
+                    if (selected == DataStore.ID_AUTO_BEST) {
+                        // 连接前先全测一遍：只留前 keep-top 个可用节点，其余休眠
+                        val picked = withContext(Dispatchers.IO) {
+                            AutoSelector.pick(DataStore.currentGroupId())
+                        }
+                        if (picked == null) {
+                            stopRunner(false, getString(R.string.auto_select_no_working))
+                            return@runOnMainDispatcher
+                        }
+                    }
                     proxy.init()
                     DataStore.currentProfile = profile.id
 
@@ -427,6 +448,12 @@ class BaseService {
 
                     startProcesses()
                     data.changeState(State.Connected)
+                    if (selected == DataStore.ID_AUTO_BEST) {
+                        data.autoSelectJob?.cancel()
+                        data.autoSelectJob = AutoSelector.startMonitor(
+                            serviceInterface, DataStore.currentGroupId()
+                        )
+                    }
 
                     lateInit()
                 } catch (_: CancellationException) { // if the job was cancelled, it is canceller's responsibility to call stopRunner

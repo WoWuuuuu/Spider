@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  磁贴尺寸角标的底。
+  底色必须是不透明的：backgroundTintList 默认是 SRC_IN，会保留 shape 自己的 alpha，
+  这里要是半透明的话，tint 上去还是淡淡的，看不出是个按钮。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#FFFFFFFF" />
+    <corners android:radius="14dp" />
+</shape>

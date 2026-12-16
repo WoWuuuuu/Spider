@@ -3,15 +3,26 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <item
-        android:id="@+id/action_test_all"
-        android:icon="@drawable/ic_baseline_speed_24"
-        android:title="@string/action_test_all"
+        android:id="@+id/action_filter"
+        android:icon="@drawable/ic_baseline_filter_list_24"
+        android:title="@string/node_filter"
         app:showAsAction="ifRoom" />
 
     <item
         android:id="@+id/action_sort"
-        android:icon="@drawable/ic_baseline_low_priority_24"
+        android:icon="@drawable/ic_baseline_swap_vert_24"
         android:title="@string/action_sort"
         app:showAsAction="ifRoom" />
+
+    <item
+        android:id="@+id/action_test_all"
+        android:icon="@drawable/ic_baseline_speed_24"
+        android:title="@string/action_test_all"
+        app:showAsAction="never" />
+
+    <item
+        android:id="@+id/action_keep_top"
+        android:title="@string/keep_top_title"
+        app:showAsAction="never" />
 
 </menu>

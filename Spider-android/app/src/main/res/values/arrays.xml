@@ -530,4 +530,22 @@
         <item>@string/sniff_override</item>
     </string-array>
 
+    <string-array name="auto_select_strategy">
+        <item>@string/auto_select_lowest</item>
+        <item>@string/auto_select_stable</item>
+        <item>@string/auto_select_spread</item>
+        <item>@string/auto_select_first_alive</item>
+        <item>@string/auto_select_gaming</item>
+        <item>@string/auto_select_streaming</item>
+    </string-array>
+
+    <string-array name="auto_select_strategy_values">
+        <item>lowest</item>
+        <item>stable</item>
+        <item>spread</item>
+        <item>first-alive</item>
+        <item>gaming</item>
+        <item>streaming</item>
+    </string-array>
+
 </resources>
