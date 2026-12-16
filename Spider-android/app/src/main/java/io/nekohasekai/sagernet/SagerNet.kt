@@ -19,6 +19,7 @@ import androidx.core.content.getSystemService
 import go.Seq
 import io.nekohasekai.sagernet.bg.SagerConnection
 import io.nekohasekai.sagernet.database.DataStore
+import io.nekohasekai.sagernet.database.SagerDatabase
 import io.nekohasekai.sagernet.ktx.Logs
 import io.nekohasekai.sagernet.ktx.isOss
 import io.nekohasekai.sagernet.ktx.isPreview
@@ -75,6 +76,14 @@ class SagerNet : Application(),
 
         if (isMainProcess) {
             DataStore.initGlobal()
+            // 一次性修复：过去误判把所有节点标成 ping=-1（不可用），这里直接清回未测。
+            // 只执行一次；元凶（服务重启时清空 vpnService 导致测速 protect 失败）已修复。
+            if (!DataStore.nodeStatusRecoveredOnce) {
+                kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
+                    SagerDatabase.proxyDao.resetFailedNodes()
+                }
+                DataStore.nodeStatusRecoveredOnce = true
+            }
             com.google.android.material.color.DynamicColors.applyToActivitiesIfAvailable(this)
             Theme.apply(this)
             Theme.applyNightTheme()

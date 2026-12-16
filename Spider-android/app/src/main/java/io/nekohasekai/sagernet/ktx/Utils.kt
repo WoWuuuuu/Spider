@@ -240,12 +240,16 @@ fun Fragment.startFilesForResult(
     (requireActivity() as ThemedActivity).snackbar(getString(R.string.file_manager_missing)).show()
 }
 
+/** 自动重载防抖：切订阅会批量更新多条规则，每条都触发一次重启会互相打架（already started），合并成一次。 */
+private val reloadHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
 fun Fragment.needReload() {
-    if (DataStore.serviceState.started) {
-        snackbar(getString(R.string.need_reload)).setAction(R.string.apply) {
-            SagerNet.reloadService()
-        }.show()
-    }
+    // 用户要求：切订阅/切节点不再弹「是否应用」确认条，直接自动重载生效。
+    if (!DataStore.serviceState.started) return
+    reloadHandler.removeCallbacksAndMessages(null)
+    reloadHandler.postDelayed({
+        if (DataStore.serviceState.started) SagerNet.reloadService()
+    }, 800)
 }
 
 fun Fragment.needRestart() {

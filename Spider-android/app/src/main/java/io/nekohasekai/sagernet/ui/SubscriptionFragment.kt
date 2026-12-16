@@ -185,9 +185,71 @@ class SubscriptionFragment : ToolbarFragment(R.layout.layout_subscription) {
     }
 
     private fun selectGroup(group: ProxyGroup) = runOnDefaultDispatcher {
+        val oldGroupId = DataStore.selectedGroup
         DataStore.selectedGroup = group.id
+        // 关键：换订阅必须把「当前节点」一起换过去。
+        // 之前只有新订阅保存过节点才覆盖，否则 selectedProxy 还指着上一个订阅的节点，
+        // 结果状态卡、启动、节点选择器全都跟着旧订阅走。
         val saved = DataStore.getGroupSelectedProxy(group.id)
-        if (saved > 0L) DataStore.selectedProxy = saved
+        val newProxy = if (saved != 0L) {
+            // 这个订阅之前选过节点（含自动优选 -100），恢复它
+            saved
+        } else {
+            // 没选过：自动挑延迟最低的节点，没测速数据就取第一个
+            val nodes = SagerDatabase.proxyDao.getByGroup(group.id)
+            nodes.filter { it.ping > 0 }.minByOrNull { it.ping }?.id
+                ?: nodes.firstOrNull()?.id
+                ?: 0L
+        }
+
+        // 关键②：换订阅必须把**所有规则**的节点一起换过去。
+        // 规则存的是绝对节点 id，不处理的话 agent/券商等规则永远指向上一个订阅的节点。
+        // 思路照抄 TopologyFragment.saveCurrentGroupState / switchGroupState：
+        // 1) 离开前把旧订阅下每条规则的节点存档（switching back 时能恢复）；
+        // 2) 到新订阅后恢复它的存档；没存档的规则回退到「跟随主节点」(0)，
+        //    主节点上面已经切到新订阅了，等于自动跟着新订阅走。
+        if (oldGroupId > 0L && oldGroupId != group.id) {
+            for (rule in SagerDatabase.rulesDao.allRules()) {
+                DataStore.setGroupRuleOutbound(oldGroupId, rule.id, rule.outbound)
+            }
+        }
+        val rules = SagerDatabase.rulesDao.allRules()
+        for (rule in rules) {
+            val savedOutbound = DataStore.getGroupRuleOutbound(group.id, rule.id)
+            if (savedOutbound != null) {
+                if (savedOutbound <= 0L) {
+                    // 直连(-1) / 阻断(-2) / 跟随主节点(0)：直接恢复
+                    if (rule.outbound != savedOutbound) {
+                        rule.outbound = savedOutbound
+                        ProfileManager.updateRule(rule)
+                    }
+                } else {
+                    val node = SagerDatabase.proxyDao.getById(savedOutbound)
+                    if (node != null && node.groupId == group.id) {
+                        if (rule.outbound != savedOutbound) {
+                            rule.outbound = savedOutbound
+                            ProfileManager.updateRule(rule)
+                        }
+                    } else {
+                        // 存档的节点已失效（订阅刷新后 id 变了），回退到跟随主节点
+                        rule.outbound = 0L
+                        ProfileManager.updateRule(rule)
+                        DataStore.setGroupRuleOutbound(group.id, rule.id, 0L)
+                    }
+                }
+            } else if (rule.outbound > 0L) {
+                // 新订阅从没单独配过这条规则：指向的还是旧订阅节点 → 跟随主节点
+                val node = SagerDatabase.proxyDao.getById(rule.outbound)
+                if (node == null || node.groupId != group.id) {
+                    rule.outbound = 0L
+                    ProfileManager.updateRule(rule)
+                }
+            }
+        }
+
+        DataStore.selectedProxy = newProxy
+        DataStore.currentProfile = newProxy
+        DataStore.setGroupSelectedProxy(group.id, newProxy)
         needReload()
         loadGroups()
     }

@@ -524,6 +524,10 @@ data class ProxyEntity(
         @Update
         fun updateProxy(proxies: List<ProxyEntity>): Int
 
+        /** 一次性修复：把误标失败的节点（ping=-1）恢复成未测（0），不触发任何回调。 */
+        @Query("UPDATE proxy_entities SET ping = 0, status = 0 WHERE ping = -1")
+        fun resetFailedNodes(): Int
+
         @Insert
         fun addProxy(proxy: ProxyEntity): Long
 

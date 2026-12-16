@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.isVisible
 import io.nekohasekai.sagernet.R
 import io.nekohasekai.sagernet.SagerNet
+import io.nekohasekai.sagernet.bg.BaseService
 import io.nekohasekai.sagernet.database.DataStore
 import io.nekohasekai.sagernet.database.ProfileManager
 import io.nekohasekai.sagernet.database.ProxyEntity
@@ -86,9 +87,13 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
                 if (rule == null) {
                     DataStore.selectedProxy = profileId
                     DataStore.currentProfile = profileId
+                    // 记到当前订阅组：下次切回这个订阅时才能恢复这个节点
+                    DataStore.setGroupSelectedProxy(DataStore.selectedGroup, profileId)
                 } else {
                     rule.outbound = profileId
                     SagerDatabase.rulesDao.updateRule(rule)
+                    // 同时记到当前订阅组：切走再切回来，这条规则还是这个节点
+                    DataStore.setGroupRuleOutbound(DataStore.selectedGroup, rule.id, profileId)
                 }
                 needReload()
                 loadRules()
@@ -188,16 +193,26 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
      */
     private fun bindStatusCard() {
         if (!viewReady) return
-        val connected = DataStore.serviceState.canStop
+        // 区分三态：Connected（绿）/ Connecting（琥珀，隧道还在建立中）/ 未连接（灰）
+        val connecting = DataStore.serviceState == BaseService.State.Connecting
+        val connected = DataStore.serviceState.connected
         statusTitle.text = getString(R.string.home_default_title)
         statusDot.backgroundTintList = ColorStateList.valueOf(
             ContextCompat.getColor(
                 requireContext(),
-                if (connected) R.color.tile_accent_green else R.color.tile_accent_slate,
+                when {
+                    connected -> R.color.tile_accent_green
+                    connecting -> R.color.tile_accent_amber
+                    else -> R.color.tile_accent_slate
+                },
             ),
         )
         val state = getString(
-            if (connected) R.string.home_status_connected else R.string.home_status_disconnected,
+            when {
+                connected -> R.string.home_status_connected
+                connecting -> R.string.home_status_connecting
+                else -> R.string.home_status_disconnected
+            },
         )
         val current = currentOutboundName
         statusDesc.text = if (current.isNullOrBlank()) {
@@ -234,17 +249,53 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
             getString(if (running) R.string.home_stop else R.string.home_start)
     }
 
+    /** 启动前把「当前节点」对齐到当前订阅：节点没了或属于别的订阅就自动换一个。 */
+    private suspend fun pickNodeForCurrentGroup(): Long {
+        val groupId = DataStore.currentGroupId()
+        val nodes = SagerDatabase.proxyDao.getByGroup(groupId)
+        return nodes.filter { it.ping > 0 }.minByOrNull { it.ping }?.id
+            ?: nodes.firstOrNull()?.id
+            ?: 0L
+    }
+
     private fun toggleService() {
         if (DataStore.serviceState.canStop) {
             SagerNet.stopService()
-        } else if (DataStore.selectedProxy == 0L) {
-            snackbar(R.string.topology_need_node).setAction(R.string.topology_pick_node) {
-                openNodePicker(null)
-            }.show()
-        } else {
-            connect.launch(null)
+            toolbar.postDelayed({ updatePowerButton() }, 300)
+            return
         }
-        toolbar.postDelayed({ updatePowerButton() }, 300)
+        // 启动是异步准备：先在后台确认节点有效，再请求 VPN 权限。
+        // 之前直接拿 selectedProxy 启动，如果它属于旧订阅（或已被删），服务会立刻失败，
+        // 表现就是「点了启动但 VPN 图标根本不出现」。
+        runOnDefaultDispatcher {
+            val groupId = DataStore.currentGroupId()
+            var selected = DataStore.selectedProxy
+            if (selected > 0L) {
+                val ent = SagerDatabase.proxyDao.getById(selected)
+                if (ent == null || ent.groupId != groupId) {
+                    selected = pickNodeForCurrentGroup()
+                    DataStore.selectedProxy = selected
+                    DataStore.currentProfile = selected
+                    if (selected > 0L) DataStore.setGroupSelectedProxy(groupId, selected)
+                }
+            } else if (selected == 0L) {
+                selected = pickNodeForCurrentGroup()
+                DataStore.selectedProxy = selected
+                DataStore.currentProfile = selected
+                if (selected > 0L) DataStore.setGroupSelectedProxy(groupId, selected)
+            }
+            onMainDispatcher {
+                when {
+                    // 当前订阅一个节点都没有：引导去节点选择器
+                    selected == 0L -> snackbar(R.string.topology_need_node)
+                        .setAction(R.string.topology_pick_node) { openNodePicker(null) }
+                        .show()
+                    // 自动优选(-100)和正常节点都直接启动
+                    else -> connect.launch(null)
+                }
+                toolbar.postDelayed({ updatePowerButton() }, 600)
+            }
+        }
     }
 
     /** 「添加方块」= 打开规则编辑，新建一条规则，主页上就会多一块磁贴。 */
@@ -292,6 +343,9 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
     }
 
     private fun loadRules() = runOnDefaultDispatcher {
+        // 后台线程一律用 Application 的 resources 取字符串：
+        // 用 Fragment.getString 时，用户可能已切到别的页面（Fragment detach）→ IllegalStateException 崩溃
+        val res = SagerNet.application.resources
         val all = ProfileManager.getRules()
         val shown = all.filter { it.enabled && DataStore.isRuleShownOnHome(it.id) }
         // 预取出口节点（带延迟），避免在绑定视图时查库
@@ -299,6 +353,11 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
             val p = if (rule.outbound > 0) SagerDatabase.proxyDao.getById(rule.outbound) else null
             if (p != null) rule.outbound to p else null
         }.toMap()
+        // 有规则选了「自动选节点」时，顺手算出当前订阅里延迟最低的那个，显示真实走向
+        val autoBestNode = if (shown.any { it.outbound == DataStore.ID_AUTO_BEST }) {
+            SagerDatabase.proxyDao.getByGroup(DataStore.currentGroupId())
+                .filter { it.ping > 0 }.minByOrNull { it.ping }
+        } else null
         val defaultId = DataStore.selectedProxy
 
         currentOutboundName = computeCurrentOutboundText()
@@ -309,18 +368,32 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
             val profile = profiles[rule.outbound]
             val (subtitle, color, icon) = when (rule.outbound) {
                 -1L -> Triple(
-                    getString(R.string.route_bypass),
+                    res.getString(R.string.route_bypass),
                     PALETTE_GREEN,
                     R.drawable.ic_baseline_domain_24,
                 )
                 -2L -> Triple(
-                    getString(R.string.route_block),
+                    res.getString(R.string.route_block),
                     PALETTE_RED,
                     R.drawable.ic_baseline_warning_24,
                 )
+                DataStore.ID_AUTO_BEST -> {
+                    // 规则选了「自动选节点」：显示 Auto + 当前订阅里延迟最低的实际节点
+                    val best = autoBestNode
+                    val text = if (best != null) {
+                        res.getString(R.string.home_tile_auto_node, best.displayName() + latencyText(best))
+                    } else {
+                        res.getString(R.string.home_tile_auto)
+                    }
+                    Triple(
+                        text,
+                        PROXY_PALETTES[colorIndex % PROXY_PALETTES.size],
+                        RuleIconMapper.iconFor(rule),
+                    )
+                }
                 else -> {
                     val name = profile?.displayName()
-                        ?: getString(R.string.home_tile_no_node)
+                        ?: res.getString(R.string.home_tile_no_node)
                     Triple(
                         name + latencyText(profile),
                         PROXY_PALETTES[colorIndex % PROXY_PALETTES.size],
@@ -366,7 +439,8 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
         val ping = profile?.ping ?: 0
         return when {
             ping > 0 -> " · ${ping} ms"
-            ping == -1 -> " · " + getString(R.string.unavailable)
+            // 可能从后台线程（loadRules）调用，不能用 Fragment.getString
+            ping == -1 -> " · " + SagerNet.application.getString(R.string.unavailable)
             else -> ""
         }
     }

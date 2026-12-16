@@ -104,6 +104,9 @@ object DataStore : OnPreferenceDataStoreChangeListener {
         configurationStore.putLong("group_rule_outbound_${groupId}_$ruleId", outbound)
     }
 
+    /** 一次性标志：误标失败的节点是否已清回未测（v2 换 key 保证修复版必执行一次）。 */
+    var nodeStatusRecoveredOnce by configurationStore.boolean("node_status_recovered_once_v2") { false }
+
     var appTLSVersion by configurationStore.string(Key.APP_TLS_VERSION)
     var clashApiDefaultSet by configurationStore.boolean("clashApiDefaultSet") { false }
     var enableClashAPI by configurationStore.boolean(Key.ENABLE_CLASH_API) { true }

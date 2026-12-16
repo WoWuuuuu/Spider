@@ -792,9 +792,12 @@
     <string name="home_tile_size">%1$d×%2$d</string>
     <string name="home_tile_resized">Tile size: %1$d×%2$d</string>
     <string name="home_tile_no_node">No node bound</string>
+    <string name="home_tile_auto">Auto select</string>
+    <string name="home_tile_auto_node">Auto · %s</string>
     <string name="home_change_node">Change node</string>
     <string name="home_default_title">Default Route</string>
     <string name="home_status_connected">Connected</string>
+    <string name="home_status_connecting">Connecting…</string>
     <string name="home_status_disconnected">Not connected</string>
     <string name="home_status_node">Current exit: %1$s</string>
     <string name="home_status_hint">Tap a tile to choose the node it uses</string>

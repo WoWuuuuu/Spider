@@ -428,16 +428,9 @@ class BaseService {
 
                     Executable.killAll()    // clean up old processes
                     preInit()
-                    if (selected == DataStore.ID_AUTO_BEST) {
-                        // 连接前先全测一遍：只留前 keep-top 个可用节点，其余休眠
-                        val picked = withContext(Dispatchers.IO) {
-                            AutoSelector.pick(DataStore.currentGroupId())
-                        }
-                        if (picked == null) {
-                            stopRunner(false, getString(R.string.auto_select_no_working))
-                            return@runOnMainDispatcher
-                        }
-                    }
+                    // 自动选路：连接前不再阻塞全量测速（那是启动慢数十秒的元凶）。
+                    // 直接用 profile（autoActiveNodeId -> 库内最优 -> 第一个）建立连接，
+                    // 连接后由 AutoSelector.startMonitor 在后台全测并通过 selector 热切换。
                     proxy.init()
                     DataStore.currentProfile = profile.id
 

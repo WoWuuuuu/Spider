@@ -688,9 +688,12 @@
     <string name="home_tile_size">%1$d×%2$d</string>
     <string name="home_tile_resized">磁贴大小：%1$d×%2$d</string>
     <string name="home_tile_no_node">未绑定节点</string>
+    <string name="home_tile_auto">自动选节点</string>
+    <string name="home_tile_auto_node">自动 · %s</string>
     <string name="home_change_node">换节点</string>
     <string name="home_default_title">默认分流</string>
     <string name="home_status_connected">已连接</string>
+    <string name="home_status_connecting">连接中…</string>
     <string name="home_status_disconnected">未连接</string>
     <string name="home_status_node">当前出口：%1$s</string>
     <string name="home_status_hint">点磁贴可以换它用的节点</string>

@@ -237,13 +237,41 @@ object AutoSelector {
         return null
     }
 
-    /** 连接成功后启动后台守护：健康检查 + 挂了切换 + 定期复测。 */
+    /** 连接成功后启动后台守护：立即后台选秀一次 + 健康检查 + 挂了切换 + 定期复测。 */
     fun startMonitor(service: BaseService.Interface, groupId: Long): Job =
         CoroutineScope(Dispatchers.IO).launch {
             var currentId = DataStore.autoActiveNodeId
             var nextRetestAt = SystemClock.elapsedRealtime() + retestIntervalMs()
             var consecutiveFails = 0
             try {
+                // 连接后立即后台选秀（不阻塞连接），分层策略，代价最小：
+                // 第一轮只复测「上次存活的候选池」（ping>0 的前 keep 个，5~10 个，几秒出结果）；
+                // 当前节点还活着就不动；挂了热切换到池内最优（selector，无需重连）；
+                // 池子全灭（订阅换了节点/节点真挂了）才升级为全局全测兜底。
+                runCatching {
+                    val proxy = service.data.proxy
+                    var picked: ProxyEntity? = null
+                    val pool = activeCandidates(groupId)
+                    if (pool.isNotEmpty()) {
+                        val results = testNodes(pool)
+                        val alive = pool.filter { (results[it.id] ?: -1) > 0 }
+                        if (alive.isNotEmpty()) picked = ordered(alive).first()
+                    }
+                    if (picked == null) picked = runCatching { pick(groupId) }.getOrNull()
+                    if (picked != null && proxy != null) {
+                        val current = SagerDatabase.proxyDao.getById(currentId)
+                        if (currentId != picked.id && (current == null || current.ping < 0)) {
+                            if (selectNode(proxy, picked)) {
+                                DataStore.autoActiveNodeId = picked.id
+                                currentId = picked.id
+                                Logs.d("AutoSelector initial switch to #${picked.id} (${picked.displayName()})")
+                            }
+                        } else if (currentId != picked.id) {
+                            // 当前节点还活着：保持出站与记忆一致，避免 UI 与实际不一致
+                            DataStore.autoActiveNodeId = currentId
+                        }
+                    }
+                }
                 while (isActive) {
                     delay(HEALTH_CHECK_INTERVAL_MS)
                     val proxy = service.data.proxy ?: break
