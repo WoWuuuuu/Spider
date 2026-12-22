@@ -335,4 +335,5 @@
     <color name="tile_accent_slate">#40506B</color>
     <color name="tile_title_text">#1B1F2E</color>
     <color name="tile_sub_text">#6B7085</color>
+    <color name="tile_detail_text">#9A9EAF</color>
 </resources>

@@ -59,6 +59,7 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
         val id: Int,
         val title: String,
         val subtitle: String,
+        val detail: String = "",
         val palette: TilePalette,
         val iconRes: Int,
         val active: Boolean,
@@ -366,6 +367,7 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
         var colorIndex = 0
         shown.forEach { rule ->
             val profile = profiles[rule.outbound]
+            var detail = ""
             val (subtitle, color, icon) = when (rule.outbound) {
                 -1L -> Triple(
                     res.getString(R.string.route_bypass),
@@ -378,15 +380,16 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
                     R.drawable.ic_baseline_warning_24,
                 )
                 DataStore.ID_AUTO_BEST -> {
-                    // 规则选了「自动选节点」：显示 Auto + 当前订阅里延迟最低的实际节点
+                    // 规则选了「自动选节点」：主行固定显示「自动选路中」（表明一直处于 Auto 模式），
+                    // 实际节点的名字+延迟放到下面一行更小的灰字，不抢主视觉。
                     val best = autoBestNode
-                    val text = if (best != null) {
-                        res.getString(R.string.home_tile_auto_node, best.displayName() + latencyText(best))
+                    detail = if (best != null) {
+                        res.getString(R.string.home_tile_detail_current, best.displayName() + latencyText(best))
                     } else {
-                        res.getString(R.string.home_tile_auto)
+                        ""
                     }
                     Triple(
-                        text,
+                        res.getString(R.string.home_tile_auto),
                         PROXY_PALETTES[colorIndex % PROXY_PALETTES.size],
                         RuleIconMapper.iconFor(rule),
                     )
@@ -407,6 +410,7 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
                     id = rule.id.toInt(),
                     title = rule.displayName(),
                     subtitle = subtitle,
+                    detail = detail,
                     palette = color,
                     iconRes = icon,
                     active = DataStore.selectedProxy != 0L && rule.outbound == DataStore.selectedProxy,
@@ -499,12 +503,15 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
     private fun bindTile(tile: View, item: TileItem) {
         val title = tile.findViewById<TextView>(R.id.tile_title)
         val subtitle = tile.findViewById<TextView>(R.id.tile_subtitle)
+        val detail = tile.findViewById<TextView>(R.id.tile_detail)
         val icon = tile.findViewById<androidx.appcompat.widget.AppCompatImageView>(R.id.tile_icon)
         val badge = tile.findViewById<TextView>(R.id.tile_size_badge)
         val dot = tile.findViewById<View>(R.id.tile_active_dot)
 
         title.text = item.title
         subtitle.text = item.subtitle
+        detail.text = item.detail
+        detail.isVisible = item.detail.isNotBlank()
         icon.setImageResource(item.iconRes)
         val bg = ContextCompat.getColor(requireContext(), item.palette.bg)
         val accent = ContextCompat.getColor(requireContext(), item.palette.accent)

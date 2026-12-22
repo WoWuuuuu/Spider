@@ -83,6 +83,20 @@
             android:textColor="@color/tile_sub_text"
             android:textSize="11sp"
             tools:text="日本 03 · 96 ms" />
+
+        <!-- Auto 磁贴专用：更小的灰字显示当前实际走向的节点，不抢「自动选路中」主视觉 -->
+        <TextView
+            android:id="@+id/tile_detail"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:textColor="@color/tile_detail_text"
+            android:textSize="9sp"
+            android:visibility="gone"
+            tools:text="当前 · 德国固定 11 ms"
+            tools:visibility="visible" />
     </LinearLayout>
 
 </FrameLayout>

@@ -37,4 +37,5 @@
     <color name="tile_accent_slate">#A9B6CC</color>
     <color name="tile_title_text">#EDEFF6</color>
     <color name="tile_sub_text">#9BA1B4</color>
+    <color name="tile_detail_text">#7E849A</color>
 </resources>

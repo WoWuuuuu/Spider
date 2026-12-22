@@ -66,9 +66,45 @@ object AutoSelector {
 
     private fun toleranceFor(strategy: String): Int = when (strategy) {
         "stable", "first-alive" -> Int.MAX_VALUE
-        "streaming" -> 1000
+        "streaming" -> 300
         "spread" -> 0
-        else -> 50
+        "gaming" -> 20
+        else -> 10 // lowest（Auto select best node 默认策略）：只要明显更快就切，别锁死
+    }
+
+    /** 当前组里按策略排序最优的「已测可用」节点。 */
+    private fun bestAlive(groupId: Long): ProxyEntity? =
+        ordered(allowed(SagerDatabase.proxyDao.getByGroup(groupId)).filter { it.ping > 0 })
+            .firstOrNull()
+
+    /**
+     * 是否应该从 current 切到更优的 best。
+     * stable / first-alive 是「选定后保持」策略，永不因「更好」主动切（只在挂了时 failover）。
+     */
+    private fun shouldSwitch(current: ProxyEntity?, best: ProxyEntity?): Boolean {
+        if (best == null) return false
+        if (current == null || current.id == best.id) return false
+        if (current.ping <= 0) return true // 当前节点已失效
+        return when (DataStore.autoSelectStrategy) {
+            "stable", "first-alive" -> false
+            else -> best.ping + toleranceFor(DataStore.autoSelectStrategy) < current.ping
+        }
+    }
+
+    /**
+     * 用数据库里最新的测速结果评估一次切优（不重新测速，开销极小）。
+     * 用户手动测速、后台复测写回的新 ping 都会被这里立即采纳 —— 这是 Auto 真正「持续选最优」的关键。
+     */
+    private fun applyBestFromDb(proxy: ProxyInstance, groupId: Long, currentId: Long): ProxyEntity? {
+        val best = bestAlive(groupId) ?: return null
+        val current = SagerDatabase.proxyDao.getById(currentId)
+        if (!shouldSwitch(current, best)) return null
+        if (selectNode(proxy, best)) {
+            DataStore.autoActiveNodeId = best.id
+            Logs.d("AutoSelector switch to better #${best.id} (${best.displayName()}) ping=${best.ping}, was #$currentId (${current?.ping})")
+            return best
+        }
+        return null
     }
 
     private fun retestIntervalMs(): Long {
@@ -170,7 +206,11 @@ object AutoSelector {
     private fun activeCandidates(groupId: Long): List<ProxyEntity> {
         val keep = DataStore.keepTopCount.coerceAtLeast(1)
         val all = allowed(SagerDatabase.proxyDao.getByGroup(groupId))
-        return ordered(all.filter { it.ping > 0 }).take(keep)
+        // 已知可用（ping>0）按策略取前 keep 个值班节点 + 全部未测新节点（ping==0）。
+        // 新订阅节点必须进池，否则永远没机会冒头；ping==-1 明确失败的暂时排除（手动测速或全量 pick 会复活）。
+        val tested = all.filter { it.ping > 0 }
+        val untested = all.filter { it.ping == 0 }
+        return (ordered(tested).take(keep) + untested).distinctBy { it.id }
     }
 
     /** 当前节点挂了：按顺序测试候选节点，切到下一个可用的；候选全挂则重新全量选秀。 */
@@ -223,18 +263,13 @@ object AutoSelector {
         val results = testNodes(candidates)
         val alive = candidates.filter { (results[it.id] ?: -1) > 0 }
         if (alive.isEmpty()) return null
-        val current = alive.find { it.id == currentId }
-            ?: return failover(proxy, groupId, currentId)
-        val strategy = DataStore.autoSelectStrategy
-        val best = ordered(alive).first()
-        if (best.id == current.id) return null
-        if (best.ping + toleranceFor(strategy) < current.ping) {
-            if (selectNode(proxy, best)) {
-                DataStore.autoActiveNodeId = best.id
-                return best
-            }
+        val current = SagerDatabase.proxyDao.getById(currentId)
+        // 当前节点本次复测没通过 → 走 failover 从候选里找下一个可用的
+        if (current == null || (results[currentId] ?: -1) <= 0) {
+            return failover(proxy, groupId, currentId)
         }
-        return null
+        // 当前节点还活着：只要按策略判定有更优节点就热切换（不再锁死旧节点）
+        return applyBestFromDb(proxy, groupId, currentId)
     }
 
     /** 连接成功后启动后台守护：立即后台选秀一次 + 健康检查 + 挂了切换 + 定期复测。 */
@@ -244,31 +279,28 @@ object AutoSelector {
             var nextRetestAt = SystemClock.elapsedRealtime() + retestIntervalMs()
             var consecutiveFails = 0
             try {
-                // 连接后立即后台选秀（不阻塞连接），分层策略，代价最小：
-                // 第一轮只复测「上次存活的候选池」（ping>0 的前 keep 个，5~10 个，几秒出结果）；
-                // 当前节点还活着就不动；挂了热切换到池内最优（selector，无需重连）；
-                // 池子全灭（订阅换了节点/节点真挂了）才升级为全局全测兜底。
+                // 连接后立即后台选秀（不阻塞连接）：测候选池（含新节点），按策略选出最优。
+                // 关键：选出的最优只要比当前节点好就热切换过去 —— 当前节点活着也照切，
+                // 这才是「Auto select best node」的语义（持续保持最优，而不是选一次就锁死）。
                 runCatching {
                     val proxy = service.data.proxy
-                    var picked: ProxyEntity? = null
-                    val pool = activeCandidates(groupId)
-                    if (pool.isNotEmpty()) {
-                        val results = testNodes(pool)
-                        val alive = pool.filter { (results[it.id] ?: -1) > 0 }
-                        if (alive.isNotEmpty()) picked = ordered(alive).first()
-                    }
-                    if (picked == null) picked = runCatching { pick(groupId) }.getOrNull()
-                    if (picked != null && proxy != null) {
-                        val current = SagerDatabase.proxyDao.getById(currentId)
-                        if (currentId != picked.id && (current == null || current.ping < 0)) {
-                            if (selectNode(proxy, picked)) {
+                    if (proxy != null) {
+                        var picked: ProxyEntity? = null
+                        val pool = activeCandidates(groupId)
+                        if (pool.isNotEmpty()) {
+                            val results = testNodes(pool)
+                            val alive = pool.filter { (results[it.id] ?: -1) > 0 }
+                            if (alive.isNotEmpty()) picked = ordered(alive).first()
+                        }
+                        if (picked == null) picked = runCatching { pick(groupId) }.getOrNull()
+                        if (picked != null) {
+                            val current = SagerDatabase.proxyDao.getById(currentId)
+                            if (shouldSwitch(current, picked) && selectNode(proxy, picked)) {
+                                val wasId = currentId
                                 DataStore.autoActiveNodeId = picked.id
                                 currentId = picked.id
-                                Logs.d("AutoSelector initial switch to #${picked.id} (${picked.displayName()})")
+                                Logs.d("AutoSelector initial switch to #${picked.id} (${picked.displayName()}) ping=${picked.ping}, was #$wasId")
                             }
-                        } else if (currentId != picked.id) {
-                            // 当前节点还活着：保持出站与记忆一致，避免 UI 与实际不一致
-                            DataStore.autoActiveNodeId = currentId
                         }
                     }
                 }
@@ -295,6 +327,14 @@ object AutoSelector {
                         continue
                     }
                     consecutiveFails = 0
+
+                    // 每次健康检查都用数据库里最新的 ping 评估一次切优（开销极小，不重新测速）。
+                    // 用户手动测速写入的新结果、或后台复测的结果，都能在 15 秒内被采纳，
+                    // 不用再等 10 分钟的复测周期 —— 这是「持续保持最优」的关键一环。
+                    runCatching {
+                        val switched = applyBestFromDb(proxy, groupId, currentId)
+                        if (switched != null) currentId = switched.id
+                    }
 
                     if (SystemClock.elapsedRealtime() >= nextRetestAt) {
                         nextRetestAt = SystemClock.elapsedRealtime() + retestIntervalMs()
