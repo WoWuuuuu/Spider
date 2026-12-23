@@ -439,6 +439,16 @@ class MainActivity : ThemedActivity(),
 
     override fun cbSelectorUpdate(id: Long) {
         val old = DataStore.selectedProxy
+        // Auto 是「选中就一直保持 Auto」的选项：内核 selector 每次热切到某个具体节点时
+        // 不能把 selectedProxy 从 -100 改写成真实节点 id，否则选中勾就从 Auto 跑掉了，
+        // 界面也会误以为「这次选中了一个节点」。只记 autoActiveNodeId 供小灰字显示当前在用谁。
+        if (old == DataStore.ID_AUTO_BEST) {
+            DataStore.autoActiveNodeId = id
+            runOnDefaultDispatcher {
+                ProfileManager.postUpdate(id, true)
+            }
+            return
+        }
         DataStore.selectedProxy = id
         DataStore.currentProfile = id
         runOnDefaultDispatcher {

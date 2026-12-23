@@ -34,7 +34,8 @@ import kotlin.math.abs
  * - 编辑模式里长按拖动磁贴换位置、点磁贴（或右上角角标）改大小（1×1 / 2×1 / 1×2 / 2×2）。
  * - 顺序和尺寸都会记住，下次进主页还是这个样子。
  */
-class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
+class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules),
+    ProfileManager.Listener {
 
     private lateinit var tileGrid: MosaicLayout
     private lateinit var hiddenRulesView: TextView
@@ -156,12 +157,31 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
         hiddenRulesView.setOnClickListener { showHiddenRules() }
         loadTileLayout()
         viewReady = true
+        ProfileManager.addListener(this)
     }
 
     override fun onDestroyView() {
         viewReady = false
+        ProfileManager.removeListener(this)
         super.onDestroyView()
     }
+
+    // 节点测速（手动或 AutoSelector 后台）写回新 ping 后会走到这里，
+    // 防抖刷新主页磁贴的小灰字延迟，避免批量测速时每条都重绘一遍。
+    private val refreshHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private fun scheduleRulesRefresh() {
+        refreshHandler.removeCallbacksAndMessages(null)
+        refreshHandler.postDelayed({
+            if (viewReady && isAdded && context != null) loadRules()
+        }, 400)
+    }
+
+    override suspend fun onAdd(profile: ProxyEntity) = Unit
+    override suspend fun onUpdated(data: io.nekohasekai.sagernet.aidl.TrafficData) = Unit
+    override suspend fun onUpdated(profile: ProxyEntity, noTraffic: Boolean) {
+        if (!noTraffic) scheduleRulesRefresh()
+    }
+    override suspend fun onRemoved(groupId: Long, profileId: Long) = Unit
 
     /** 左上角 Spider → 订阅管理。 */
     private fun setupToolbarBrand() {
@@ -230,15 +250,19 @@ class RuleHomeFragment : ToolbarFragment(R.layout.layout_home_rules) {
         val selectedId = DataStore.selectedProxy
         if (selectedId == 0L) return ""
         if (selectedId == DataStore.ID_AUTO_BEST) {
-            val nodes = SagerDatabase.proxyDao.getByGroup(DataStore.currentGroupId())
-            val node = nodes.find { it.id == DataStore.autoActiveNodeId }
-                ?: nodes.filter { it.ping > 0 }.minByOrNull { it.ping }
-            return node?.displayName().orEmpty()
+            // 与 AutoSelector / 节点选择页口径一致：取最新测速里延迟最低的最佳节点 + ms，
+            // 不优先用滞后的 autoActiveNodeId，否则测速后这里的名字和延迟都不变。
+            val node = SagerDatabase.proxyDao.getByGroup(DataStore.currentGroupId())
+                .filter { it.ping > 0 }.minByOrNull { it.ping }
+            return node?.displayName().orEmpty() + latencyMs(node)
         }
         val node = SagerDatabase.proxyDao.getById(selectedId) ?: return ""
-        val ping = node.ping
-        val latency = if (ping > 0) " · $ping ms" else ""
-        return node.displayName() + latency
+        return node.displayName() + latencyMs(node)
+    }
+
+    private fun latencyMs(profile: ProxyEntity?): String {
+        val ping = profile?.ping ?: 0
+        return if (ping > 0) " · $ping ms" else ""
     }
 
     /** 右下角那个按钮：没连上是「播放」，连上了是「暂停」。 */

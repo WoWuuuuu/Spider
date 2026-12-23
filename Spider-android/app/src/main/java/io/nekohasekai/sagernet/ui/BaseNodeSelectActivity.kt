@@ -502,8 +502,10 @@ abstract class BaseNodeSelectActivity : ThemedActivity(R.layout.layout_node_sele
 
     private fun updateAutoSelectDesc() {
         val nodes = groupProfiles()
-        val active = nodes.find { it.id == DataStore.autoActiveNodeId && it.ping > 0 }
-        val bestNode = active ?: nodes.filter { it.ping > 0 }.minByOrNull { it.ping }
+        // Auto 的语义就是「每次取最新测速里延迟最低的最佳节点」。
+        // 直接按数据库里最新的 ping 取最优，不优先用滞后的 autoActiveNodeId ——
+        // 否则用户测速后，这里仍显示旧节点的旧延迟，看起来像「ms 没更新」。
+        val bestNode = nodes.filter { it.ping > 0 }.minByOrNull { it.ping }
         if (bestNode != null) {
             val bestName = runCatching { bestNode.displayName() }.getOrElse { "#${bestNode.id}" }
             autoSelectDesc.text = getString(R.string.auto_select_current, bestName, bestNode.ping)
